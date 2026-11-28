@@ -15,6 +15,10 @@ const config = readJson(paths.config, { defaults: {} });
 const settings = { ...config.defaults, ...readJson(paths.settings, {}) };
 const profiles = loadProfiles();
 
+// Log instead of crashing on a stray error from a child process or a broken pipe (M10).
+process.on('uncaughtException', (e) => { try { fs.appendFileSync(path.join(paths.logs, 'main-errors.log'), `${new Date().toISOString()} ${e.stack || e}\n`); } catch { /* ignore */ } });
+process.on('unhandledRejection', (e) => { try { fs.appendFileSync(path.join(paths.logs, 'main-errors.log'), `${new Date().toISOString()} rejection ${e && e.stack ? e.stack : e}\n`); } catch { /* ignore */ } });
+
 let win = null;
 const send = (channel, payload) => { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); };
 

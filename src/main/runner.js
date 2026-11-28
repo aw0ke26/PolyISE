@@ -19,16 +19,19 @@ class Runner {
   constructor(send) {
     this.send = send;          // (channel, payload) => void, goes to the renderer
     this.runs = new Map();     // tabId -> running F5 process (each tab can run at once)
+    this.active = new Map();   // tabId -> token of the current run, so an old run can't touch a newer one
+    this.selSeq = 0;
     this.sessions = {};        // langId -> persistent REPL process
   }
 
-  vars(profile, file) {
+  vars(profile, file, tabId) {
     const rt = findRuntime(profile);
-    const base = path.join(paths.scratch, 'polyise-build');
+    const base = path.join(paths.scratch, `polyise-build-${tabId || 'session'}`); // one per tab (M12)
     return {
       runtime: rt.path ? `"${rt.path}"` : (profile.runtime && profile.runtime.probe ? profile.runtime.probe[0] : ''),
       runtimeRaw: rt.path || '',
       file,
+      name: path.basename(file),
       dir: path.dirname(file),
       out: base + (process.platform === 'win32' ? '.exe' : ''),
       root: paths.root
@@ -40,33 +43,39 @@ class Runner {
   // Run each step in order; stop at the first failure. Each tab runs independently.
   async run(profile, file, tabId) {
     this.stop(tabId, true);
+    const token = {};
+    this.active.set(tabId, token);
+    const current = () => this.active.get(tabId) === token;
     if (!profile.run) { this.out('err', `${profile.name} has no run command.\n`, tabId); return; }
     const rt = findRuntime(profile);
     if (!rt.found) {
       this.out('err', `${profile.name} runtime not found. Open Servers to download it.\n`, tabId);
       return;
     }
-    const v = this.vars(profile, file);
+    const v = this.vars(profile, file, tabId);
     this.out('sys', `▶ ${path.basename(file)}\n`, tabId);
     this.send('run:state', { tabId, running: true });
     const started = Date.now();
     let code = 0;
     for (const step of profile.run) {
-      code = await this.exec(fill(step, v), path.dirname(file), tabId);
-      if (code !== 0 || !this.runs.has(tabId)) break;
+      if (!current()) break;
+      code = await this.exec(fill(step, v), path.dirname(file), tabId, token);
+      if (code !== 0) break;
     }
-    const stopped = !this.runs.has(tabId);
+    if (!current()) return; // stopped, or replaced by a newer run of this tab
+    this.active.delete(tabId);
     this.runs.delete(tabId);
     this.send('run:state', { tabId, running: false });
-    if (stopped) return;
     if (code !== 0) this.out('sys', `■ exited with code ${code}\n`, tabId);
     else this.out('sys', `■ done in ${((Date.now() - started) / 1000).toFixed(2)}s\n`, tabId);
     this.send('console:done', { code, tabId });
   }
 
-  exec(cmdLine, cwd, tabId) {
+  exec(cmdLine, cwd, tabId, token) {
     return new Promise((resolve) => {
+      if (token && this.active.get(tabId) !== token) { resolve(1); return; }
       const proc = spawn(cmdLine, { cwd, shell: true, windowsHide: true, env: this.env() });
+      proc.stdin.on('error', () => { /* script closed stdin */ });
       this.runs.set(tabId, proc);
       proc.stdout.on('data', (d) => this.out('out', d.toString(), tabId));
       proc.stderr.on('data', (d) => this.out('err', d.toString(), tabId));
@@ -89,6 +98,8 @@ class Runner {
       DOTNET_CLI_USE_MSBUILD_SERVER: '0', MSBUILDDISABLENODEREUSE: '1', UseSharedCompilation: 'false',
       // Practice folders: the same variable names Learning mode sets inside the sandbox.
       POLY_DATA: paths.practiceData, POLY_OUTPUT: paths.practiceOutput,
+      // Sessions load selections by name from here, so quotes in the user's path can't break F8.
+      POLY_SCRATCH: paths.scratch,
       // Tool caches stay in the app's data store, not the user profile.
       ...cacheEnv() };
     const dotnet = path.join(paths.runtimes, 'dotnet');
@@ -98,10 +109,11 @@ class Runner {
 
   // Force-stop one tab's script (and everything it started), or every tab's.
   stop(tabId, quiet) {
-    const ids = tabId ? [tabId] : [...this.runs.keys()];
+    const ids = tabId ? [tabId] : [...new Set([...this.runs.keys(), ...this.active.keys()])];
     for (const id of ids) {
       const p = this.runs.get(id);
-      if (!p) continue;
+      const had = this.active.delete(id);
+      if (!p && !had) continue;
       this.runs.delete(id);
       killTree(p);
       this.send('run:state', { tabId: id, running: false });
@@ -116,6 +128,7 @@ class Runner {
     if (!profile.repl) return null;
     const v = this.vars(profile, '');
     const proc = spawn(fill(profile.repl.cmd, v), { cwd: paths.scratch, shell: true, windowsHide: true, env: this.env() });
+    proc.stdin.on('error', (e) => this.out('err', `Session input failed: ${e.message}\n`));
     proc.stdout.on('data', (d) => this.out('out', d.toString()));
     proc.stderr.on('data', (d) => this.out('err', d.toString()));
     proc.on('close', () => { if (this.sessions[profile.id] === proc) delete this.sessions[profile.id]; });
@@ -131,10 +144,11 @@ class Runner {
     const rt = findRuntime(profile);
     if (!rt.found) { this.out('err', `${profile.name} runtime not found.\n`); return; }
     const proc = this.session(profile);
-    const tmp = path.join(paths.scratch, `selection${profile.extensions[0]}`);
+    // A fresh file per selection, so a quick second F8 can't overwrite one that's still loading.
+    const tmp = path.join(paths.scratch, `selection-${profile.id}-${(this.selSeq = (this.selSeq + 1) % 20)}${profile.extensions[0]}`);
     fs.writeFileSync(tmp, code, 'utf8');
     this.out('sys', `▶ selection (${code.split('\n').length} lines)\n`);
-    proc.stdin.write(fill(profile.repl.load, { file: tmp }) + '\n');
+    proc.stdin.write(fill(profile.repl.load, { file: tmp, name: path.basename(tmp) }) + '\n');
   }
 
   // Type a line straight into the language's session (console input box).

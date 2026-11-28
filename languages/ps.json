@@ -31,7 +31,7 @@
   ],
   "repl": {
     "cmd": "{runtime} -NoLogo -NoProfile -ExecutionPolicy Bypass -Command -",
-    "load": ". '{file}'"
+    "load": ". (Join-Path $env:POLY_SCRATCH '{name}')"
   },
   "lsp": {
     "name": "PowerShell Editor Services",

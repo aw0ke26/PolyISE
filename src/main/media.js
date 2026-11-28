@@ -19,6 +19,8 @@ class Media {
       return;
     }
     this.proc = spawn('powershell.exe', ['-Mta', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', paths.mediaHelper], { windowsHide: true, env: { ...process.env, POLYISE_PID: String(process.pid) } });
+    this.proc.on('error', (e) => { this.proc = null; this.send('media:state', { available: false, error: e.message }); });
+    this.proc.stdin.on('error', () => { /* helper exited; the next cmd restarts it */ });
     this.proc.stdout.on('data', (d) => {
       this.buf += d.toString();
       let i;
@@ -35,7 +37,7 @@ class Media {
 
   cmd(line) {
     if (!this.proc) this.start();
-    if (this.proc) this.proc.stdin.write(line + '\n');
+    if (this.proc) { try { this.proc.stdin.write(line + '\n'); } catch { this.proc = null; } }
   }
 
   stop() { if (this.proc) { this.proc.kill(); this.proc = null; } }

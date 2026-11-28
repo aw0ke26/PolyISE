@@ -33,7 +33,7 @@
   ],
   "repl": {
     "cmd": "{runtime} -u -i -q",
-    "load": "exec(open(r'{file}', encoding='utf-8').read())"
+    "load": "exec(open(__import__('os').path.join(__import__('os').environ['POLY_SCRATCH'], '{name}'), encoding='utf-8').read())"
   },
   "lsp": {
     "name": "Pyright",

@@ -32,7 +32,7 @@
   ],
   "repl": {
     "cmd": "{runtime} -s",
-    "load": "source '{file}'"
+    "load": "source \"$POLY_SCRATCH/{name}\""
   },
   "lsp": {
     "name": "bash-language-server",

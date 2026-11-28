@@ -381,7 +381,8 @@ class ServerManager {
     conn.on('notification', (method, params) => {
       if (method === 'textDocument/publishDiagnostics') this.send('lsp:diagnostics', params);
     });
-    conn.on('exit', () => { delete this.conns[langId]; this.pushStatus(); });
+    // Only forget this connection if it's still the current one (a restart may have replaced it).
+    conn.on('exit', () => { if (this.conns[langId] === conn) delete this.conns[langId]; this.pushStatus(); });
     this.pushStatus();
     conn.start(paths.scratch).then(() => {
       for (const [uri, d] of this.docs) {

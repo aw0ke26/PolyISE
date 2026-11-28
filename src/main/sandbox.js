@@ -298,6 +298,9 @@ function killSandboxPid(pid) {
   } catch { /* already gone */ }
 }
 
+const MAX_RUN_MS = 30 * 60000;          // a Learning run is stopped after 30 minutes
+const MAX_LOG_BYTES = 10 * 1024 * 1024;  // and once it prints more than 10 MB
+
 class Sandbox {
   constructor(send) {
     this.send = send;
@@ -312,6 +315,7 @@ class Sandbox {
     this.wsbId = null;
     this.children = [];
     this.runs = new Map();    // tabId -> { id, dir, offset, timer, started, ready }
+    this.booting = new Map(); // tabId -> token of a run waiting for the sandbox to start
     this.seq = 0;
   }
 
@@ -471,10 +475,16 @@ class Sandbox {
       return;
     }
     this.stop(tabId, true);
+    // Register the run before waiting for the sandbox, so Stop (or a newer F5) works during boot.
+    const token = {};
+    this.booting.set(tabId, token);
     this.send('run:state', { tabId, running: true });
     const started = Date.now();
     if (this.state !== 'ready') this.out('sys', 'Starting the Learning sandbox in the background (only the first run waits for this)…\n', tabId);
-    if (!(await this.ensure())) {
+    const ok = await this.ensure();
+    if (this.booting.get(tabId) !== token) return; // stopped or replaced while booting
+    this.booting.delete(tabId);
+    if (!ok) {
       this.out('err', 'The Learning sandbox could not start. Check that virtualization is enabled, or switch to Live.\n', tabId);
       this.send('run:state', { tabId, running: false });
       return;
@@ -531,42 +541,78 @@ class Sandbox {
   }
 
   // Send any new output from the job's log to the console.
+  // Returns false if the job was stopped. The log is written by the sandbox, so a link there
+  // is refused (it could point at another file on this PC), and output is capped (L8).
   readLog(tabId, r) {
     const logFile = path.join(r.dir, 'out.log');
+    let st;
+    try { st = fs.lstatSync(logFile); } catch { return true; } // not created yet
+    if (st.isSymbolicLink() || !st.isFile()) {
+      this.out('err', 'Stopped: the sandbox output file is not a plain file.\n', tabId);
+      this.stop(tabId, true);
+      return false;
+    }
+    if (st.size <= r.offset) return true;
     try {
-      const size = fs.statSync(logFile).size;
-      if (size <= r.offset) return;
-      const fd = fs.openSync(logFile, 'r');
-      const buf = Buffer.alloc(size - r.offset);
-      fs.readSync(fd, buf, 0, buf.length, r.offset);
-      fs.closeSync(fd);
-      r.offset = size;
-      this.out('out', buf.toString('utf8'), tabId);
-    } catch { /* not created yet */ }
+      const want = Math.min(st.size, MAX_LOG_BYTES) - r.offset;
+      if (want > 0) {
+        const fd = fs.openSync(logFile, 'r');
+        const buf = Buffer.alloc(want);
+        fs.readSync(fd, buf, 0, want, r.offset);
+        fs.closeSync(fd);
+        r.offset += want;
+        this.out('out', buf.toString('utf8'), tabId);
+      }
+    } catch { return true; }
+    if (st.size >= MAX_LOG_BYTES) {
+      this.out('err', `Stopped: the script printed more than ${MAX_LOG_BYTES / 1048576} MB.\n`, tabId);
+      this.stop(tabId, true);
+      return false;
+    }
+    return true;
+  }
+
+  // A job with no output for 45 s: make sure our sandbox is still running. If it isn't, say so
+  // instead of waiting forever, and boot a fresh one on the next run.
+  checkAlive(tabId) {
+    const wsb = this.wsbId && onPath('wsb');
+    if (!wsb) return;
+    execFile(wsb, ['list'], { windowsHide: true, timeout: 15000 }, (err, stdout) => {
+      if (err || String(stdout).toLowerCase().includes(this.wsbId.toLowerCase())) return;
+      this.out('err', 'The Learning sandbox stopped unexpectedly. Run again to start a new one.\n', tabId);
+      this.stop(tabId, true);
+      this.wsbId = null;
+      this.state = 'off';
+      this.status();
+    });
   }
 
   poll(tabId) {
     const r = this.runs.get(tabId);
     if (!r) return;
     const exitFile = path.join(r.dir, 'exitcode.txt');
-    const before = r.offset;
-    this.readLog(tabId, r);
+    if (!this.readLog(tabId, r)) return;
     if (!r.doneAt && fs.existsSync(exitFile)) r.doneAt = Date.now();
-    if (!r.doneAt) return;
+    if (!r.doneAt) {
+      const age = Date.now() - r.started;
+      if (age > MAX_RUN_MS) {
+        this.out('err', `Stopped: Learning runs are limited to ${MAX_RUN_MS / 60000} minutes.\n`, tabId);
+        this.stop(tabId, true);
+      } else if (age > 45000 && !r.offset && !r.livenessChecked) {
+        r.livenessChecked = true;
+        this.checkAlive(tabId);
+      }
+      return;
+    }
     // The sandbox syncs files back to this PC lazily: the exit marker can arrive before the
     // output. The marker holds "<exit code> <log bytes>", so wait until all bytes are here.
     let raw = '';
     try { raw = fs.readFileSync(exitFile, 'utf8').trim(); } catch { /* still syncing */ }
-    const [codeS, sizeS, seenS, dispS, checksS] = raw.split(/\s+/);
+    const [codeS, sizeS] = raw.split(/\s+/);
     const code = parseInt(codeS, 10), want = parseInt(sizeS, 10) || 0;
     const waited = Date.now() - r.doneAt;
     if ((Number.isNaN(code) || r.offset < want) && waited < 15000) return;
     if (r.offset < want) this.out('err', `(some output may be missing: got ${r.offset} of ${want} bytes)\n`, tabId);
-    // Show where the time went when the sandbox was slow to start the job.
-    const created = Number(r.id.slice(3, 16)), seen = Number(seenS), disp = Number(dispS);
-    if (seen && disp && disp - created > 1500) {
-      this.out('sys', `⏱ start delay ${((disp - created) / 1000).toFixed(1)}s: sandbox saw the job after ${((seen - created) / 1000).toFixed(1)}s, files ready ${((disp - seen) / 1000).toFixed(1)}s later (${checksS} checks)\n`, tabId);
-    }
     const n = code;
     this.finish(tabId, Number.isNaN(n) ? 1 : n);
   }
@@ -586,9 +632,14 @@ class Sandbox {
   }
 
   stop(tabId, quiet) {
-    const ids = tabId ? [tabId] : [...this.runs.keys()];
+    const ids = tabId ? [tabId] : [...new Set([...this.runs.keys(), ...this.booting.keys()])];
     let any = false;
     for (const id of ids) {
+      if (this.booting.delete(id)) {
+        this.send('run:state', { tabId: id, running: false });
+        if (!quiet) this.out('sys', '■ stopped\n', id);
+        any = true;
+      }
       const r = this.runs.get(id);
       if (!r) continue;
       try { fs.writeFileSync(path.join(this.jobsDir, r.id + '.kill'), ''); } catch { /* ignore */ }
