@@ -263,6 +263,12 @@ const SETTING_RULES = {
   skin: (v) => typeof v === 'string' && /^[a-z]{1,20}$/.test(v),
   accent: (v) => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v),
   sounds: (v) => typeof v === 'boolean',
+  typingSounds: (v) => typeof v === 'boolean',
+  volume: (v) => Number.isInteger(v) && v >= 0 && v <= 100,
+  typingVolume: (v) => Number.isInteger(v) && v >= 0 && v <= 100,
+  fontSize: (v) => Number.isInteger(v) && v >= 11 && v <= 22,
+  wordWrap: (v) => typeof v === 'boolean',
+  minimap: (v) => typeof v === 'boolean',
   autoServers: (v) => typeof v === 'boolean',
   multiServer: (v) => typeof v === 'boolean',
   setupDone: (v) => typeof v === 'boolean',
@@ -299,6 +305,16 @@ ipcMain.on('win:resize', (_e, { width, height }) => {
   win.setBounds({ x: b.x, y: b.y, width: Math.max(980, Math.round(width)), height: Math.max(640, Math.round(height)) });
 });
 ipcMain.handle('win:size', () => win.getBounds());
+
+ipcMain.on('open:dataFolder', () => shell.openPath(paths.store));
+// put the user-facing settings back to the defaults from config.json (keeps setupDone and pins)
+ipcMain.handle('settings:reset', () => {
+  for (const k of ['skin', 'accent', 'sounds', 'typingSounds', 'volume', 'typingVolume', 'fontSize', 'wordWrap', 'minimap']) {
+    if (k in config.defaults) settings[k] = config.defaults[k]; else delete settings[k];
+  }
+  saveSettings();
+  return settings;
+});
 
 ipcMain.on('open:external', (_e, url) => {
   if (/^https:\/\//.test(url)) shell.openExternal(url);

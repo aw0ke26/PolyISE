@@ -62,6 +62,7 @@
         <button class="chrome-btn" id="btnSave" title="Ctrl+S">Save</button>
         <button class="chrome-btn" id="btnServers">Servers</button>
         <button class="chrome-btn" id="btnSkin" title="Change skin">Skin</button>
+        <button class="chrome-btn gear-btn" id="btnSettings" title="Settings" aria-label="Settings">⚙</button>
       </div>
       <div class="tabs" id="tabs" role="tablist"></div>
       <div class="editor-wrap" id="editorWrap">
@@ -114,6 +115,40 @@
 </div>
 
 <!-- Server Manager -->
+<div class="overlay" id="settingsModal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="setTitle">
+    <div class="modal-pod" id="setTitle">SETTINGS</div>
+    <button class="chrome-btn modal-close" data-close>Close</button>
+    <div class="set-grid">
+      <section class="set-card">
+        <div class="sm-h">SOUND</div>
+        <div class="sm-row"><div><b>UI sounds</b><p>Clicks, chimes and the little whooshes.</p></div><button class="toggle" id="tgSounds" aria-label="UI sounds" aria-pressed="true"><span></span></button></div>
+        <label class="set-slider"><span>Volume</span><input type="range" id="slVolume" min="0" max="100" step="5"><output id="outVolume">70</output></label>
+        <div class="sm-row"><div><b>Typing sounds</b><p>Soft keyboard ticks in the editor.</p></div><button class="toggle" id="tgTyping" aria-label="Typing sounds" aria-pressed="true"><span></span></button></div>
+        <label class="set-slider"><span>Typing volume</span><input type="range" id="slTyping" min="0" max="100" step="5"><output id="outTyping">60</output></label>
+      </section>
+      <section class="set-card">
+        <div class="sm-h">LOOK</div>
+        <div><b>Skin</b><div class="chips" id="skinChips"></div></div>
+        <div><b>Accent</b><div class="swatches" id="accentChips"></div></div>
+        <div class="sm-h">EDITOR</div>
+        <label class="set-slider"><span>Font size</span><input type="range" id="slFont" min="11" max="22" step="1"><output id="outFont">14</output></label>
+        <div class="sm-row"><div><b>Word wrap</b><p>Wrap long lines instead of scrolling sideways.</p></div><button class="toggle" id="tgWrap" aria-label="Word wrap" aria-pressed="false"><span></span></button></div>
+        <div class="sm-row"><div><b>Minimap</b><p>The little code overview on the right.</p></div><button class="toggle" id="tgMinimap" aria-label="Minimap" aria-pressed="false"><span></span></button></div>
+      </section>
+      <section class="set-card wide">
+        <div class="sm-h">GENERAL</div>
+        <p class="set-note">POLY-ISE always starts in <b>Learning</b> mode. Live lasts until you close the app.</p>
+        <div class="set-actions">
+          <button class="chrome-btn" id="setOpenData">Open data folder</button>
+          <button class="chrome-btn" id="setSetup">Setup wizard</button>
+          <button class="chrome-btn" id="setReset">Reset these settings</button>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
 <div class="overlay" id="serversModal" hidden>
   <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="smTitle">
     <div class="modal-pod" id="smTitle">SERVER MANAGER</div>
@@ -127,7 +162,8 @@
         <div class="sm-row"><div><b>Multi-server mode</b><p>Keeps the servers you pin running, even when their tab isn't open.</p></div><button class="toggle" id="tgMulti" aria-label="Multi-server mode" aria-pressed="false"><span></span></button></div>
         <div class="chips" id="pinChips"></div>
         <hr>
-        <div><b>Install location</b><div class="mono-box">&lt;app&gt;\servers\ · &lt;app&gt;\runtimes\</div><p>Downloads come from the language catalog, pinned to a version and checked against a SHA-256 hash.</p></div>
+        <div><b>Install location</b><div class="mono-box">POLY-ISE-Data\servers\ · POLY-ISE-Data\runtimes\</div><p>Downloads come from the language catalog and are checked against the vendor's published checksum.</p></div>
+
         <div class="lcd sm-lcd"><span id="smRunning">RUNNING ▸ 0</span><span id="smRunningList"></span></div>
       </div>
       <div class="sm-table">

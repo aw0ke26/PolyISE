@@ -22,6 +22,8 @@ contextBridge.exposeInMainWorld('poly', {
   uninstallServer: (id) => ipcRenderer.invoke('servers:uninstallServer', id),
   installRuntime: (id) => ipcRenderer.invoke('servers:installRuntime', id),
   setSettings: (partial) => ipcRenderer.invoke('settings:set', partial),
+  resetSettings: () => ipcRenderer.invoke('settings:reset'),
+  openDataFolder: () => ipcRenderer.send('open:dataFolder'),
   saveCustomLibrary: (langId, items) => ipcRenderer.invoke('library:saveCustom', { langId, items }),
   setupList: () => ipcRenderer.invoke('setup:list'),
   setupRun: (ids) => ipcRenderer.invoke('setup:run', ids),

@@ -418,6 +418,31 @@ body.locked #setupModal .modal-close, body.locked #setupSkip { visibility: hidde
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
 
+/* settings window */
+.gear-btn { width: 40px; padding: 0; font-size: 18px; }
+.gear-btn:hover { transform: rotate(30deg); }
+.set-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; width: min(760px, calc(100vw - 140px)); }
+.modal:has(.set-grid) { width: auto; }
+.set-card { display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 22px 22px 10px 22px; border: 2px solid var(--panel-border);
+  background: linear-gradient(180deg, var(--panel1), var(--panel2)); color: var(--panel-text); box-shadow: inset 0 2px 0 rgba(255,255,255,.8); }
+.set-card.wide { grid-column: 1 / -1; }
+.set-card p { margin: 2px 0 0; font-size: 12px; color: var(--panel-sub); }
+.set-note { font-size: 13px !important; }
+.set-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.set-slider { display: grid; grid-template-columns: 110px 1fr 36px; align-items: center; gap: 10px; font-size: 13px; font-weight: 700; color: var(--panel-ink); }
+.set-slider output { font-family: 'VT323', var(--mono); font-size: 20px; text-align: right; color: var(--panel-ink); }
+.set-slider input[type=range] { -webkit-appearance: none; appearance: none; height: 10px; border-radius: 5px; border: 1px solid var(--chip-border);
+  background: linear-gradient(90deg, var(--accent) var(--fill, 50%), rgba(255,255,255,.6) var(--fill, 50%)); box-shadow: inset 0 1px 3px rgba(0,0,0,.25); }
+.set-slider input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--chip-on-border);
+  background: radial-gradient(circle at 35% 30%, #fff 0 18%, var(--chip-on) 60%); box-shadow: 0 2px 4px rgba(0,0,0,.35); cursor: pointer; transition: transform .15s var(--spring); }
+.set-slider input[type=range]:active::-webkit-slider-thumb { transform: scale(1.15); }
+.swatches { display: flex; gap: 8px; margin-top: 4px; }
+.swatch { width: 28px; height: 28px; border-radius: 50%; border: 2px solid rgba(0,0,0,.35); cursor: pointer;
+  background: radial-gradient(circle at 35% 30%, rgba(255,255,255,.9) 0 15%, var(--c) 55%); transition: transform .15s var(--spring); }
+.swatch:hover { transform: scale(1.12); }
+.swatch[aria-pressed="true"] { box-shadow: 0 0 0 3px #fff, 0 0 10px var(--c); }
+@media (max-width: 900px) { .set-grid { grid-template-columns: 1fr; } }
+
 /* M22: a visible "jewel" focus ring for keyboard users on every interactive control */
 button:focus-visible, [role="tab"]:focus-visible, [role="switch"]:focus-visible, a:focus-visible,
 input:focus-visible, select:focus-visible, textarea:focus-visible, .lib-item:focus-visible, .chip:focus-visible {

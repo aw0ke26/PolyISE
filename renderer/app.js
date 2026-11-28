@@ -18,11 +18,16 @@
   // ---------- skin / accent / sounds ----------
   const SKINS = ['chrome', 'aqua', 'graphite'];
   const SKIN_NAMES = { chrome: 'Chrome', aqua: 'Aqua Ice', graphite: 'Graphite' };
+  let editorReady = false; // applySkin runs once before the editor exists
   function applySkin() {
     document.body.dataset.skin = settings.skin || 'chrome';
     document.documentElement.style.setProperty('--accent', settings.accent || '#b8f26b');
     $('stSkin').textContent = 'Skin: ' + SKIN_NAMES[settings.skin || 'chrome'];
     Sounds.enabled = settings.sounds !== false;
+    Sounds.typing = settings.typingSounds !== false;
+    Sounds.setVolume((settings.volume ?? 80) / 100);
+    Sounds.typingVolume = (settings.typingVolume ?? 60) / 100;
+    if (editorReady) applyEditorPrefs();
   }
   applySkin();
   $('btnSkin').onclick = async () => {
@@ -55,6 +60,25 @@
     theme: 'polyise', automaticLayout: true, fontSize: 14, fontFamily: "'Cascadia Code', Consolas, monospace",
     minimap: { enabled: false }, scrollBeyondLastLine: false, smoothScrolling: true, cursorSmoothCaretAnimation: 'on',
     dropIntoEditor: { enabled: false }, renderLineHighlight: 'all', padding: { top: 4 }
+  });
+  function applyEditorPrefs() {
+    editor.updateOptions({
+      fontSize: settings.fontSize || 14,
+      wordWrap: settings.wordWrap ? 'on' : 'off',
+      minimap: { enabled: !!settings.minimap }
+    });
+  }
+  editorReady = true;
+  applyEditorPrefs();
+
+  // typing ticks. only real typing counts: shortcuts (ctrl/alt/win + key) and arrows stay quiet
+  editor.onKeyDown((e) => {
+    const k = e.browserEvent;
+    if (k.ctrlKey || k.altKey || k.metaKey || editor.getOption(monaco.editor.EditorOption.readOnly)) return;
+    if (k.key === 'Enter') Sounds.key('enter');
+    else if (k.key === ' ') Sounds.key('space');
+    else if (k.key === 'Backspace' || k.key === 'Delete') Sounds.key('back');
+    else if (k.key.length === 1 || k.key === 'Tab') Sounds.key('char');
   });
   order.forEach((p) => LspBridge.register(p));
   window.poly.onDiagnostics((d) => LspBridge.onDiagnostics(d));
@@ -133,20 +157,20 @@
       const dot = el('span', 'tdot'); dot.style.setProperty('--c', p.orb.color);
       const name = el('span', t.dirty ? 'dirty' : '', t.title);
       const x = el('button', 'tab-x', '×'); x.setAttribute('aria-label', `Close ${t.title}`);
-      x.onclick = (e) => { e.stopPropagation(); Sounds.click(); closeTab(t.id); };
+      x.onclick = (e) => { e.stopPropagation(); Sounds.unpop(); closeTab(t.id); };
       if (runningTabs.has(t.id)) {
         b.classList.add('running');
         const stop = el('button', 'tab-stop', '■');
         stop.title = 'Force stop this script';
         stop.setAttribute('aria-label', `Force stop ${t.title}`);
-        stop.onclick = (e) => { e.stopPropagation(); Sounds.click(); window.poly.stop(t.id); };
+        stop.onclick = (e) => { e.stopPropagation(); Sounds.stop(); window.poly.stop(t.id); };
         b.append(dot, name, stop, x);
       } else b.append(dot, name, x);
-      b.onclick = () => { Sounds.click(); activate(t.id); };
+      b.onclick = () => { Sounds.tab(); activate(t.id); };
       box.append(b);
     }
     const plus = el('button', 'tab-new', '+'); plus.setAttribute('aria-label', 'New tab');
-    plus.onclick = () => { Sounds.click(); newTab({ langId: state.mode }); };
+    plus.onclick = () => { Sounds.bubble(); newTab({ langId: state.mode }); };
     box.append(plus);
   }
 
@@ -269,7 +293,7 @@
     renderTabs();
   });
   window.poly.onRunDone(({ code }) => (code === 0 ? Sounds.success() : Sounds.error()));
-  $('btnClear').onclick = () => { Sounds.click(); out.textContent = ''; };
+  $('btnClear').onclick = () => { Sounds.swish(); out.textContent = ''; };
   $('btnResetSession').onclick = () => { Sounds.click(); window.poly.resetSession(state.mode); };
   $('consoleForm').onsubmit = (e) => {
     e.preventDefault();
@@ -283,7 +307,7 @@
   async function run() {
     const t = activeTab();
     if (!t) return;
-    Sounds.click();
+    Sounds.run();
     if (profiles[t.langId].mode === 'preview') { updatePreview(); return; }
     const res = await window.poly.runFile({ langId: t.langId, filePath: t.filePath, content: t.model.getValue(), tabId: t.id });
     // Live saves an opened file in place before running it (ISE behaviour); Learning never does.
@@ -292,7 +316,7 @@
   function runSelection() {
     const t = activeTab();
     if (!t || !profiles[t.langId].repl) return;
-    Sounds.click();
+    Sounds.run();
     const sel = editor.getSelection();
     let code = t.model.getValueInRange(sel);
     if (!code) code = t.model.getLineContent(sel.startLineNumber); // ISE: F8 with no selection runs the current line
@@ -303,7 +327,7 @@
     if (!t) return;
     const target = await window.poly.saveFile({ filePath: t.filePath, content: t.model.getValue(), langId: t.langId, saveAs });
     if (!target) return;
-    Sounds.success();
+    Sounds.save();
     if (target !== t.filePath) {
       // Path changed: re-open under the new URI so the server sees the real file.
       const content = t.model.getValue();
@@ -324,7 +348,7 @@
   }
   $('btnRun').onclick = run;
   $('btnRunSel').onclick = runSelection;
-  $('btnStop').onclick = (e) => { Sounds.click(); window.poly.stop(e.shiftKey ? null : state.active); };
+  $('btnStop').onclick = (e) => { Sounds.stop(); window.poly.stop(e.shiftKey ? null : state.active); };
   $('btnStop').title = 'Force-stop this tab\'s script (Shift+click: stop all)';
   $('btnSave').onclick = () => save(false);
   $('btnOpen').onclick = open;
@@ -559,8 +583,8 @@
     }
   }
 
-  function openModal(id) { Sounds.click(); $(id).hidden = false; if (id === 'serversModal') window.poly.serverStatus().then((s) => { status = s; renderServers(); }); }
-  document.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => { Sounds.click(); b.closest('.overlay').hidden = true; }; });
+  function openModal(id) { Sounds.pop(); $(id).hidden = false; if (id === 'serversModal') window.poly.serverStatus().then((s) => { status = s; renderServers(); }); }
+  document.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => { Sounds.unpop(); b.closest('.overlay').hidden = true; }; });
   document.querySelectorAll('.overlay').forEach((o) => { o.onclick = (e) => { if (e.target === o && !document.body.classList.contains('locked') && o.id !== 'setupModal') o.hidden = true; }; });
   $('btnServers').onclick = () => openModal('serversModal');
   $('btnAddLang').onclick = () => openModal('addModal');
@@ -637,6 +661,65 @@
   $('btnAddOpenServers').onclick = () => { $('addModal').hidden = true; openModal('serversModal'); };
   $('tgAuto').onclick = async () => { Sounds.click(); settings = await window.poly.setSettings({ autoServers: !settings.autoServers }); renderServers(); };
   $('tgMulti').onclick = async () => { Sounds.click(); settings = await window.poly.setSettings({ multiServer: !settings.multiServer }); renderServers(); };
+
+  // ---- settings window ----
+  const ACCENTS = ['#b8f26b', '#4fd1ff', '#ff5fa2', '#ffb347', '#b48cff', '#f4f4f4'];
+  async function setPref(partial) {
+    settings = await window.poly.setSettings(partial);
+    applySkin();
+    renderSettings();
+  }
+  function slider(id, outId, value) {
+    const sl = $(id);
+    sl.value = value;
+    $(outId).textContent = value;
+    sl.style.setProperty('--fill', `${((value - sl.min) / (sl.max - sl.min)) * 100}%`);
+  }
+  function renderSettings() {
+    $('tgSounds').setAttribute('aria-pressed', String(settings.sounds !== false));
+    $('tgTyping').setAttribute('aria-pressed', String(settings.typingSounds !== false));
+    $('tgWrap').setAttribute('aria-pressed', String(!!settings.wordWrap));
+    $('tgMinimap').setAttribute('aria-pressed', String(!!settings.minimap));
+    slider('slVolume', 'outVolume', settings.volume ?? 80);
+    slider('slTyping', 'outTyping', settings.typingVolume ?? 60);
+    slider('slFont', 'outFont', settings.fontSize || 14);
+    const skins = $('skinChips'); skins.textContent = '';
+    for (const sk of SKINS) {
+      const b = el('button', 'chip' + ((settings.skin || 'chrome') === sk ? ' on' : ''), SKIN_NAMES[sk]);
+      b.setAttribute('aria-pressed', String((settings.skin || 'chrome') === sk));
+      b.onclick = () => { Sounds.click(); setPref({ skin: sk }); };
+      skins.append(b);
+    }
+    const acc = $('accentChips'); acc.textContent = '';
+    for (const c of ACCENTS) {
+      const b = el('button', 'swatch');
+      b.style.setProperty('--c', c);
+      b.setAttribute('aria-label', `Accent ${c}`);
+      b.setAttribute('aria-pressed', String((settings.accent || '#b8f26b').toLowerCase() === c));
+      b.onclick = () => { Sounds.bubble(); setPref({ accent: c }); };
+      acc.append(b);
+    }
+  }
+  $('btnSettings').onclick = () => { renderSettings(); openModal('settingsModal'); };
+  $('tgSounds').onclick = async () => { await setPref({ sounds: settings.sounds === false }); Sounds.click(); };
+  $('tgTyping').onclick = async () => { Sounds.click(); await setPref({ typingSounds: settings.typingSounds === false }); Sounds.key('char'); };
+  $('tgWrap').onclick = () => { Sounds.click(); setPref({ wordWrap: !settings.wordWrap }); };
+  $('tgMinimap').onclick = () => { Sounds.click(); setPref({ minimap: !settings.minimap }); };
+  // sliders update live while dragging; the setting is saved when you let go
+  $('slVolume').oninput = (e) => { slider('slVolume', 'outVolume', +e.target.value); Sounds.setVolume(e.target.value / 100); };
+  $('slVolume').onchange = async (e) => { await setPref({ volume: +e.target.value }); Sounds.click(); };
+  $('slTyping').oninput = (e) => { slider('slTyping', 'outTyping', +e.target.value); Sounds.typingVolume = e.target.value / 100; Sounds.key('char'); };
+  $('slTyping').onchange = (e) => setPref({ typingVolume: +e.target.value });
+  $('slFont').oninput = (e) => { slider('slFont', 'outFont', +e.target.value); editor.updateOptions({ fontSize: +e.target.value }); };
+  $('slFont').onchange = (e) => setPref({ fontSize: +e.target.value });
+  $('setOpenData').onclick = () => { Sounds.click(); window.poly.openDataFolder(); };
+  $('setSetup').onclick = () => { $('settingsModal').hidden = true; openSetup(); };
+  $('setReset').onclick = async () => {
+    Sounds.click();
+    settings = await window.poly.resetSettings();
+    applySkin();
+    renderSettings();
+  };
   const requestLanguage = () => {
     const repo = boot.catalogRepo || '';
     if (!repo || repo.startsWith('YOUR-')) { write('sys', 'Set "catalogRepo" in config.json to your GitHub repo to enable language requests.\n'); return; }
@@ -879,7 +962,9 @@
     modeState = await window.poly.setMode(want);
     $('modeSwitch').classList.remove('waiting');
     renderMode();
-    modeState.mode === want ? Sounds.success() : Sounds.error();
+    if (modeState.mode !== want) Sounds.error();
+    else if (want === 'live') Sounds.live();
+    else Sounds.learning();
   }
   $('modeSwitch').onclick = () => { Sounds.click(); setMode2(modeState.mode === 'live' ? 'learning' : 'live'); };
   window.poly.onSandboxMissing(() => openModal('sandboxModal'));
