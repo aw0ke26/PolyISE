@@ -9,6 +9,7 @@ const { Runner } = require('./src/main/runner');
 const { ServerManager } = require('./src/main/servers');
 const { Media } = require('./src/main/media');
 const { Sandbox, available: sandboxAvailable } = require('./src/main/sandbox');
+const { isInside, tabId: checkTab } = require('./src/main/safety');
 
 const config = readJson(paths.config, { defaults: {} });
 const settings = { ...config.defaults, ...readJson(paths.settings, {}) };
@@ -67,6 +68,28 @@ function createWindow() {
 
 function saveSettings() { writeJson(paths.settings, settings); }
 
+// Files the user picked in an Open or Save dialog. The main process only ever writes to these
+// or to the scratch folder, whatever path the renderer sends.
+const userFiles = new Set();
+const key = (f) => path.resolve(f).toLowerCase();
+const isUserFile = (f) => typeof f === 'string' && userFiles.has(key(f)) && !isInside(paths.scratch, f);
+
+// Windows PowerShell 5.1 reads a BOM-less file as ANSI, so .ps1/.psm1/.psd1 are always
+// written with a UTF-8 BOM (as PowerShell ISE does). Other files keep a BOM if they had one.
+const BOM = '\uFEFF';
+const hadBom = new Set();
+function writeText(file, text) {
+  let body = String(text);
+  if (body.startsWith(BOM)) body = body.slice(1);
+  const wantBom = /\.ps(m|d)?1$/i.test(file) || hadBom.has(key(file));
+  fs.writeFileSync(file, (wantBom ? BOM : '') + body, 'utf8');
+}
+function scratchCopy(id, ext, text) {
+  const f = path.join(paths.scratch, `${id}${ext}`);
+  writeText(f, text);
+  return f;
+}
+
 // ---------- IPC ----------
 ipcMain.handle('app:init', async () => {
   await servers.refreshRemoteCatalog();
@@ -93,12 +116,16 @@ ipcMain.handle('file:open', async () => {
   if (res.canceled) return [];
   return res.filePaths.map((f) => {
     const p = profileForFile(profiles, f);
-    return { path: f, content: fs.readFileSync(f, 'utf8'), langId: p ? p.id : null };
+    let content = fs.readFileSync(f, 'utf8');
+    if (content.startsWith(BOM)) { content = content.slice(1); hadBom.add(key(f)); }
+    userFiles.add(key(f));
+    return { path: f, content, langId: p ? p.id : null };
   });
 });
 
 ipcMain.handle('file:save', async (_e, { filePath, content, langId, saveAs }) => {
-  let target = filePath && !filePath.startsWith(paths.scratch) && !saveAs ? filePath : null;
+  // Save in place only to a file the user opened or saved through a dialog; anything else asks.
+  let target = !saveAs && isUserFile(filePath) ? filePath : null;
   if (!target) {
     const p = profiles[langId];
     const res = await dialog.showSaveDialog(win, {
@@ -108,19 +135,32 @@ ipcMain.handle('file:save', async (_e, { filePath, content, langId, saveAs }) =>
     if (res.canceled) return null;
     target = res.filePath;
   }
-  fs.writeFileSync(target, content, 'utf8');
+  writeText(target, content);
+  userFiles.add(key(target));
   return target;
 });
 
 ipcMain.handle('run:file', async (_e, { langId, filePath, content, tabId }) => {
   const p = profiles[langId];
-  if (!p) return;
-  let file = filePath;
-  if (!file || file.startsWith(paths.scratch)) {
-    file = path.join(paths.scratch, `${tabId}${p.extensions[0]}`);
+  if (!p) return { saved: false };
+  const id = checkTab(tabId);
+  const own = typeof filePath === 'string' ? path.extname(filePath).toLowerCase() : '';
+  const ext = p.extensions.includes(own) ? own : p.extensions[0];
+  const label = filePath ? path.basename(filePath) : `${id}${ext}`;
+  if (mode === 'learning') {
+    // Learning never writes the user's file: the sandbox runs a scratch copy of the editor text.
+    sandbox.run(p, scratchCopy(id, ext, content), id, label);
+    return { saved: false };
   }
-  fs.writeFileSync(file, content, 'utf8'); // ISE behaviour: run what's in the editor
-  if (mode === 'learning') sandbox.run(p, file, tabId); else runner.run(p, file, tabId);
+  // Live, like PowerShell ISE: run what's in the editor. A file the user opened is saved in place
+  // first (so its folder, imports and $PSScriptRoot still work) and the tab is marked saved.
+  if (isUserFile(filePath)) {
+    writeText(filePath, content);
+    runner.run(p, filePath, id);
+    return { saved: true };
+  }
+  runner.run(p, scratchCopy(id, ext, content), id);
+  return { saved: false };
 });
 
 ipcMain.handle('run:selection', (_e, { langId, code, tabId }) => {
@@ -128,9 +168,8 @@ ipcMain.handle('run:selection', (_e, { langId, code, tabId }) => {
   if (!p) return;
   if (mode === 'learning') {
     // No persistent session inside the sandbox: run the selection as its own script.
-    const file = path.join(paths.scratch, `selection-${tabId}${p.extensions[0]}`);
-    fs.writeFileSync(file, code, 'utf8');
-    sandbox.run(p, file, tabId);
+    const id = checkTab(tabId);
+    sandbox.run(p, scratchCopy(`selection-${id}`, p.extensions[0], code), id, 'selection');
   } else runner.runSelection(p, code);
 });
 ipcMain.handle('run:stop', (_e, tabId) => { sandbox.stop(tabId || null); runner.stop(tabId || null); });

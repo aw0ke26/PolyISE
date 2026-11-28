@@ -442,7 +442,7 @@ class Sandbox {
     return null;
   }
 
-  async run(profile, sourceFile, tabId) {
+  async run(profile, sourceFile, tabId, label) {
     if (!available()) {
       this.out('err', 'Learning mode needs Windows Sandbox, which is not turned on for this PC.\n', tabId);
       this.send('sandbox:missing', {});
@@ -508,7 +508,7 @@ class Sandbox {
     const pkgCmd = `cmd.exe /c (${pkgLines.map((l) => 'echo ' + l).join('& ')})> ${inbox}${id}.tmp && move /y ${inbox}${id}.tmp ${inbox}${id}.pkg >nul`;
     if (pkgCmd.length < 7800) this.exec(pkgCmd); else this.signal(id + '.go');
 
-    this.out('sys', `▶ ${path.basename(sourceFile)} · Learning sandbox\n`, tabId);
+    this.out('sys', `▶ ${label || path.basename(sourceFile)} · Learning sandbox\n`, tabId);
     const r = { id, dir, offset: 0, started };
     r.timer = setInterval(() => this.poll(tabId), 150);
     this.runs.set(tabId, r);
@@ -563,7 +563,7 @@ class Sandbox {
     this.send('run:state', { tabId, running: false });
     if (!quiet && code !== null) {
       const secs = ((Date.now() - r.started) / 1000).toFixed(2);
-      this.out('sys', code === 0 ? `■ done in ${secs}s · sandboxed, nothing changed on this PC\n` : `■ exited with code ${code} · sandboxed\n`, tabId);
+      this.out('sys', code === 0 ? `■ done in ${secs}s · sandboxed (only practice\\output can change on this PC)\n` : `■ exited with code ${code} · sandboxed\n`, tabId);
       this.send('console:done', { code, tabId });
     }
     setTimeout(() => fs.rm(r.dir, { recursive: true, force: true }, () => {}), 3000);

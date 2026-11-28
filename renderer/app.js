@@ -284,7 +284,9 @@
     if (!t) return;
     Sounds.click();
     if (profiles[t.langId].mode === 'preview') { updatePreview(); return; }
-    await window.poly.runFile({ langId: t.langId, filePath: t.filePath, content: t.model.getValue(), tabId: t.id });
+    const res = await window.poly.runFile({ langId: t.langId, filePath: t.filePath, content: t.model.getValue(), tabId: t.id });
+    // Live saves an opened file in place before running it (ISE behaviour); Learning never does.
+    if (res && res.saved && t.dirty) { t.dirty = false; renderTabs(); }
   }
   function runSelection() {
     const t = activeTab();
