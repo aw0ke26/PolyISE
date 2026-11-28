@@ -297,7 +297,7 @@ ipcMain.on('open:external', (_e, url) => {
 // starting another copy that would fight over the same servers and settings.
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
-  app.quit();
+  app.exit(0); // the first copy gets focus via 'second-instance'
 } else {
   app.on('second-instance', () => {
     if (!win) return;
@@ -320,9 +320,11 @@ app.whenReady().then(() => {
 // block the next update ("POLY-ISE cannot be closed").
 let cleanedUp = false;
 function killAllChildren() {
-  if (cleanedUp) return;
+  // A second copy that lost the single-instance lock owns nothing: it must not touch the
+  // first copy's sandbox or processes (H5).
+  if (cleanedUp || !gotLock) return;
   cleanedUp = true;
-  try { sandbox.shutdown(); } catch { /* ignore */ }
+  try { sandbox.shutdown(true); } catch { /* ignore */ }
   const pids = [
     ...[...runner.runs.values()].map((p) => p && p.pid),
     ...Object.values(runner.sessions).map((p) => p && p.pid),

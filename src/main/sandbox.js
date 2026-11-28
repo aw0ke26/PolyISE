@@ -8,7 +8,7 @@
 // builds the sandbox window is hidden as soon as it appears.
 const fs = require('fs');
 const path = require('path');
-const { spawn, execFile } = require('child_process');
+const { spawn, execFile, execFileSync } = require('child_process');
 const { paths, fill } = require('./paths');
 const { findRuntime, onPath } = require('./profiles');
 
@@ -287,6 +287,17 @@ function cmdHeader() {
 function runHead() { return ['@echo off', 'call C:\\pwarm\\env.cmd', 'cd /d "%~dp0"']; }
 function csCall() { return ['call C:\\pwarm\\csrun.cmd "%~dp0" "%~dp0out.log"']; }
 
+// Kill a Windows Sandbox process tree we started, after checking the PID still belongs to
+// Windows Sandbox (a recorded PID may have been reused by another program since).
+function killSandboxPid(pid) {
+  if (!pid || process.platform !== 'win32') return;
+  try {
+    const row = execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { windowsHide: true, encoding: 'utf8', timeout: 5000 });
+    if (!/^"WindowsSandbox/i.test(row.trim())) return;
+    execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: 10000 });
+  } catch { /* already gone */ }
+}
+
 class Sandbox {
   constructor(send) {
     this.send = send;
@@ -401,12 +412,15 @@ class Sandbox {
 
   // Stop sandboxes left running by an earlier POLY-ISE that was closed without shutting down
   // (for example by an installer upgrade).
+  // The ids file lists sandboxes this app started: a wsb id per line, or "pid:<n>" for the
+  // classic WindowsSandbox.exe. Only those are ever stopped, never other people's sandboxes.
   async stopLeftovers() {
     let ids = [];
     try { ids = fs.readFileSync(this.idsFile, 'utf8').split(/\s+/).filter(Boolean); } catch { /* none */ }
     const wsb = onPath('wsb');
-    if (wsb) {
-      for (const id of ids) await new Promise((r) => execFile(wsb, ['stop', '--id', id], { windowsHide: true, timeout: 30000 }, () => r()));
+    for (const id of ids) {
+      if (id.startsWith('pid:')) { killSandboxPid(Number(id.slice(4))); continue; }
+      if (wsb) await new Promise((r) => execFile(wsb, ['stop', '--id', id], { windowsHide: true, timeout: 30000 }, () => r()));
     }
     try { fs.rmSync(this.idsFile, { force: true }); } catch { /* ignore */ }
   }
@@ -419,6 +433,8 @@ class Sandbox {
     this.children.push(hider);
     const vm = spawn(SANDBOX_EXE, [wsbFile], { windowsHide: true });
     this.children.push(vm);
+    this.vmPid = vm.pid;
+    if (vm.pid) { try { fs.appendFileSync(this.idsFile, `pid:${vm.pid}\n`); } catch { /* ignore */ } }
     return new Promise((resolve) => { vm.on('error', () => resolve(false)); setTimeout(() => resolve(true), 500); });
   }
 
@@ -585,18 +601,21 @@ class Sandbox {
   }
 
   // Throw the sandbox away (everything inside is wiped). Used on reset, Live mode and quit.
-  shutdown() {
+  // Stop only the sandbox this app started (by its wsb id or the VM process we spawned).
+  // At quit this runs synchronously so a 4 GB VM can't outlive the app.
+  shutdown(sync = false) {
     this.stop(null, true);
-    if (this.wsbId) {
-      const wsb = onPath('wsb');
-      if (wsb) execFile(wsb, ['stop', '--id', this.wsbId], { windowsHide: true }, () => {});
-      this.wsbId = null;
+    const wsb = this.wsbId && onPath('wsb');
+    if (wsb) {
+      const args = ['stop', '--id', this.wsbId];
+      if (sync) { try { execFileSync(wsb, args, { windowsHide: true, stdio: 'ignore', timeout: 15000 }); } catch { /* ignore */ } }
+      else execFile(wsb, args, { windowsHide: true }, () => {});
     }
+    this.wsbId = null;
+    if (this.vmPid) { killSandboxPid(this.vmPid); this.vmPid = null; }
     for (const c of this.children) { try { c.kill(); } catch { /* ignore */ } }
     this.children = [];
-    for (const im of ['WindowsSandbox.exe', 'WindowsSandboxClient.exe', 'WindowsSandboxRemoteSession.exe']) {
-      execFile('taskkill', ['/IM', im, '/F'], { windowsHide: true }, () => {});
-    }
+    try { fs.rmSync(this.idsFile, { force: true }); } catch { /* ignore */ }
     this.state = 'off';
     this.status();
   }
