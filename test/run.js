@@ -127,8 +127,14 @@ test('sandbox jobs folder: planted links are never written through or read', () 
   const d = fs.mkdtempSync(path.join(require('os').tmpdir(), 'polyjobs-'));
   const victim = path.join(d, 'victim.txt');
   fs.writeFileSync(victim, 'keep me');
-  fs.symlinkSync(victim, path.join(d, 'run.cmd'));
-  assert.throws(() => writeNew(path.join(d, 'run.cmd'), 'boom'), /EEXIST/);
+  // File symlinks need admin or Developer Mode on Windows; a directory junction doesn't, and is
+  // the link a sandbox would plant anyway.
+  try { fs.symlinkSync(victim, path.join(d, 'run.cmd')); } catch (e) {
+    if (e.code !== 'EPERM') throw e;
+    fs.mkdirSync(path.join(d, 'victim-dir'));
+    fs.symlinkSync(path.join(d, 'victim-dir'), path.join(d, 'run.cmd'), 'junction');
+  }
+  assert.throws(() => writeNew(path.join(d, 'run.cmd'), 'boom'), /EEXIST|EISDIR|EPERM/);
   assert.strictEqual(fs.readFileSync(victim, 'utf8'), 'keep me');
   assert.throws(() => readPlain(path.join(d, 'run.cmd')), /not a plain file/);
   writeNew(path.join(d, 'out.log'), 'hello');

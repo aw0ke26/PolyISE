@@ -10,8 +10,9 @@ const { version } = require('../package.json');
 const setupName = `POLY-ISE-Setup-${version}.exe`;
 const MIN_BYTES = 50 * 1024 * 1024; // the real installer is ~135 MB
 
-const bin = path.join(root, 'node_modules', '.bin', process.platform === 'win32' ? 'electron-builder.cmd' : 'electron-builder');
-const res = spawnSync(bin, ['--win', 'nsis', ...process.argv.slice(2)], { cwd: root, stdio: 'inherit', shell: process.platform === 'win32' });
+// Run electron-builder's own cli.js with this node, no shell: a shell splits "F:\Git Paths\..." at the space.
+const cli = path.join(root, 'node_modules', 'electron-builder', 'cli.js');
+const res = spawnSync(process.execPath, [cli, '--win', 'nsis', ...process.argv.slice(2)], { cwd: root, stdio: 'inherit' });
 
 const setup = path.join(dist, setupName);
 const size = fs.existsSync(setup) ? fs.statSync(setup).size : 0;
