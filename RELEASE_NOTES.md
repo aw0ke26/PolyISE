@@ -9,6 +9,8 @@ First public release of POLY//ISE: a Y2K-styled, ISE-like script editor for Wind
 - Every download is checked against the vendor's checksum; if none exists you're asked first. .NET now installs from Microsoft's hashed SDK zip; pip and gopls are pinned.
 - Installs can't leave a half-finished runtime behind, and tool caches stay in POLY-ISE-Data.
 - Bundled Y2K fonts, Monaco 0.58, visible keyboard focus, and many stability fixes.
+- New Settings window (gear button): sound volume, typing sounds, skin, accent, editor font size, word wrap, minimap.
+- More subtle sound effects, including soft typing ticks you can turn down or off.
 
 **New in 0.1.33**
 - Practice folders: sample test data ships with the installer and is set up on first launch in `POLY-ISE-Data\practice` (testdata, output, solutions). Learning mode maps testdata read-only and output writable, and `POLY_DATA` / `POLY_OUTPUT` work in both modes.
