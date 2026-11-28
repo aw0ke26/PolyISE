@@ -112,7 +112,8 @@ ipcMain.handle('app:init', async () => {
   for (const p of Object.values(profiles)) out[p.id] = { ...p, libraryItems: loadLibrary(p), customItems: custom[p.id] || [] };
   return {
     profiles: out, settings, status: servers.status(),
-    catalogRepo: config.catalogRepo, scratch: paths.scratch, mediaAvailable: media.available()
+    catalogRepo: config.catalogRepo, scratch: paths.scratch, mediaAvailable: media.available(),
+    version: app.getVersion()
   };
 });
 

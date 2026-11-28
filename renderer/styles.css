@@ -1,6 +1,6 @@
 /* POLY//ISE — Y2K skin. Layout and skin are separate: skins only set the variables below. */
 
-/* Optional display fonts (both SIL Open Font License). Drop the .ttf files into renderer/fonts/. */
+/* Display fonts, bundled in renderer/fonts/ with their SIL Open Font License texts (OFL-*.txt). */
 @font-face { font-family: 'Audiowide'; src: url('fonts/Audiowide-Regular.ttf'); }
 @font-face { font-family: 'VT323'; src: url('fonts/VT323-Regular.ttf'); }
 @font-face { font-family: 'Chakra Petch'; src: url('fonts/ChakraPetch-SemiBold.ttf'); font-weight: 600; }

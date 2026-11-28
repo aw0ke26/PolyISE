@@ -1,102 +1,64 @@
 <#
 .SYNOPSIS
-  Unzips POLY//ISE, installs Node.js if needed, and builds the POLY-ISE installer.
-  Language runtimes (Python, .NET, etc.) are offered by the app's first-run Setup wizard.
+  Builds the POLY-ISE installer from this git clone.
+
+.DESCRIPTION
+  Run it from anywhere; it works on the clone it lives in (the folder above scripts\).
+  It checks for Node.js 20+, installs packages with npm ci, runs the tests, then builds
+  dist\POLY-ISE-Setup-<version>.exe. It never deletes or moves your project files.
+  Language runtimes (Python, .NET, ...) are installed later by the app's Setup wizard.
 
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File .\Build-PolyISE.ps1
-  powershell -ExecutionPolicy Bypass -File .\Build-PolyISE.ps1 -NoLaunch
+  powershell -ExecutionPolicy Bypass -File .\scripts\Build-PolyISE.ps1
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File .\scripts\Build-PolyISE.ps1 -Launch
 #>
+[CmdletBinding()]
 param(
-  [string]$ZipFolder   = 'C:\Users\brown\Documents\REsume',
-  [string]$Destination = 'C:\Users\brown\Documents\REsume',
-  [switch]$NoLaunch        # don't run the installer when done
+  [switch]$Launch   # run the installer when the build finishes
 )
 
 $ErrorActionPreference = 'Stop'
+$project = Split-Path -Parent $PSScriptRoot
 
-function Step($msg) { Write-Host "`n=== $msg ===" -ForegroundColor Cyan }
-function Ok($msg)   { Write-Host "  [OK] $msg" -ForegroundColor Green }
-function Warn($msg) { Write-Host "  [!]  $msg" -ForegroundColor Yellow }
+function Write-Step($msg) { Write-Host "`n=== $msg ===" -ForegroundColor Cyan }
+function Write-Ok($msg) { Write-Host "  [OK] $msg" -ForegroundColor Green }
 
-function Refresh-Path {
-  $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
-              [Environment]::GetEnvironmentVariable('Path', 'User')
+function Invoke-Npm {
+  param([Parameter(Mandatory)][string[]]$Arguments)
+  Write-Host "  > npm $($Arguments -join ' ')" -ForegroundColor DarkGray
+  # npm is a .cmd file; run it through cmd to get a reliable exit code.
+  & cmd.exe /c npm @Arguments
+  if ($LASTEXITCODE -ne 0) { throw "npm $($Arguments -join ' ') failed (exit code $LASTEXITCODE)." }
 }
 
-function Have($cmd) { [bool](Get-Command $cmd -ErrorAction SilentlyContinue) }
-
-function Install-WithWinget($id, $name) {
-  if (-not (Have 'winget')) { throw "$name is missing and winget isn't available. Install $name manually, then rerun." }
-  $answer = Read-Host "  $name is not installed. Install it now with winget? (Y/N)"
-  if ($answer -notmatch '^[Yy]') { return $false }
-  winget install --id $id -e --accept-source-agreements --accept-package-agreements
-  Refresh-Path
-  return $true
-}
-
-function Run-Npm($argsLine) {
-  Write-Host "  > npm $argsLine" -ForegroundColor DarkGray
-  # npm is a .cmd file, so run it through cmd to get a reliable exit code.
-  cmd /c "npm $argsLine"
-  if ($LASTEXITCODE -ne 0) { throw "npm $argsLine failed (exit code $LASTEXITCODE)." }
-}
-
-# ---------------------------------------------------------------- 1. Find + unzip
-Step 'Finding the POLY//ISE zip'
-$zip = Get-ChildItem -Path $ZipFolder -Filter 'polyise*.zip' -File -ErrorAction Stop |
-       Sort-Object LastWriteTime -Descending | Select-Object -First 1
-if (-not $zip) { throw "No polyise*.zip found in $ZipFolder" }
-Ok "Using $($zip.FullName)"
-
-$project = Join-Path $Destination 'polyise'
-if (Test-Path $project) {
-  $answer = Read-Host "  $project already exists. Replace it with a fresh copy? Your runtimes\servers\data folders will be kept. (Y/N)"
-  if ($answer -match '^[Yy]') {
-    $keep = Join-Path $env:TEMP "polyise-keep-$(Get-Random)"
-    New-Item -ItemType Directory -Path $keep | Out-Null
-    foreach ($d in 'runtimes', 'servers', 'data', 'node_modules') {
-      if (Test-Path (Join-Path $project $d)) { Move-Item (Join-Path $project $d) (Join-Path $keep $d) }
-    }
-    Remove-Item $project -Recurse -Force
-    Expand-Archive -Path $zip.FullName -DestinationPath $Destination -Force
-    foreach ($d in 'runtimes', 'servers', 'data', 'node_modules') {
-      if (Test-Path (Join-Path $keep $d)) {
-        Remove-Item (Join-Path $project $d) -Recurse -Force -ErrorAction SilentlyContinue
-        Move-Item (Join-Path $keep $d) (Join-Path $project $d)
-      }
-    }
-    Remove-Item $keep -Recurse -Force
-    Ok 'Fresh copy unzipped (kept your existing downloads)'
-  } else {
-    Ok 'Keeping the existing folder'
+if (-not (Test-Path (Join-Path $project 'package.json'))) { throw "package.json not found in $project." }
+Push-Location $project
+try {
+  Write-Step 'Checking Node.js'
+  if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+    throw 'Node.js 20 or newer is required. Install it (for example: winget install OpenJS.NodeJS.LTS), open a new PowerShell window, and rerun.'
   }
-} else {
-  Expand-Archive -Path $zip.FullName -DestinationPath $Destination -Force
-  Ok "Unzipped to $project"
+  $major = [int]((node --version).TrimStart('v').Split('.')[0])
+  if ($major -lt 20) { throw "Node.js $major found; 20 or newer is required." }
+  Write-Ok "Node $(node --version)"
+
+  Write-Step 'Installing packages (npm ci)'
+  Invoke-Npm -Arguments @('ci', '--no-audit', '--no-fund')
+
+  Write-Step 'Running tests (npm test)'
+  Invoke-Npm -Arguments @('test')
+
+  Write-Step 'Building the installer (npm run dist)'
+  Invoke-Npm -Arguments @('run', 'dist')
+
+  $version = (Get-Content (Join-Path $project 'package.json') -Raw | ConvertFrom-Json).version
+  $setup = Join-Path $project "dist\POLY-ISE-Setup-$version.exe"
+  if (-not (Test-Path $setup)) { throw "Build finished but $setup was not found." }
+  Write-Ok "Built $setup"
+  Write-Host 'The installer is unsigned, so Windows SmartScreen may warn: More info > Run anyway.'
+  if ($Launch) { Start-Process $setup }
 }
-if (-not (Test-Path (Join-Path $project 'package.json'))) { throw "package.json not found in $project. Is the zip layout right?" }
-Set-Location $project
-
-# ---------------------------------------------------------------- 2. Prerequisites
-Step 'Checking Node.js'
-if (-not (Have 'node')) {
-  if (-not (Install-WithWinget 'OpenJS.NodeJS.LTS' 'Node.js LTS')) { throw 'Node.js is required to build. Stopping.' }
-  if (-not (Have 'node')) { throw 'Node.js installed, but this window cannot see it yet. Close PowerShell, open a new one, and rerun.' }
+finally {
+  Pop-Location
 }
-Ok "Node $(node --version), npm $(cmd /c npm --version)"
-
-# ---------------------------------------------------------------- 3. Build steps
-Step 'Installing packages (npm install)'
-Run-Npm 'install --no-audit --no-fund'
-Ok 'Packages installed'
-
-Step 'Building the installer (npm run dist)'
-Run-Npm 'run dist'
-$setup = Get-ChildItem (Join-Path $project 'dist') -Filter 'POLY-ISE-Setup-*.exe' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-if (-not $setup) { throw 'Build finished but no installer was found in dist\. Check the output above.' }
-Ok "Built $($setup.FullName)"
-
-Write-Host "`nDone. Installer: $($setup.FullName)" -ForegroundColor Green
-Write-Host 'Windows SmartScreen may warn because it is unsigned: More info > Run anyway.'
-if (-not $NoLaunch) { Start-Process $setup.FullName }

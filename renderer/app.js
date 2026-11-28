@@ -6,6 +6,7 @@
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 
   const boot = await window.poly.init();
+  if (boot.version) $('appVer').textContent = 'v' + boot.version;
   const profiles = boot.profiles;
   const order = Object.values(profiles).sort((a, b) => (a.order || 99) - (b.order || 99));
   let settings = boot.settings;
@@ -207,7 +208,7 @@
     }
     $('stRuntime').textContent = p.runtime ? `${p.runtime.label} · ${s.runtimeFound ? s.runtimeSource : 'not found'}` : 'built-in';
     $('stRtDot').className = 'dot' + (s.runtimeFound ? ' ok' : ' warn');
-    const lspText = !p.lsp ? (p.builtinNote ? 'IntelliSense: built-in' : 'IntelliSense: built-in')
+    const lspText = !p.lsp ? 'IntelliSense: built-in'
       : s.serverRunning ? `IntelliSense: ${p.lsp.name}` : s.serverStarting ? `Starting ${p.lsp.name}…` : s.serverInstalled ? `${p.lsp.name}: idle` : `${p.lsp.name}: not installed`;
     $('stLsp').textContent = lspText;
     $('stLspDot').className = 'dot blue' + ((!p.lsp || s.serverRunning) ? ' ok' : '');

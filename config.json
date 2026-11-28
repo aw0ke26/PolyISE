@@ -1,5 +1,6 @@
 {
   "catalogUrl": "",
+  "catalogSha256": "",
   "catalogRepo": "YOUR-GITHUB-USER/polyise-languages",
   "defaults": {
     "skin": "chrome",

@@ -186,10 +186,10 @@ function Status {
   $current = $null
   if ($cur) {
     $title = ''; $artist = ''
-    try { $p = Await ($cur.TryGetMediaPropertiesAsync()) $propsType; $title = $p.Title; $artist = $p.Artist } catch { }
+    try { $p = Await ($cur.TryGetMediaPropertiesAsync()) $propsType; $title = $p.Title; $artist = $p.Artist } catch { Write-Verbose "No media properties: $_" }  # some apps don't expose a title
     $playing = ($cur.GetPlaybackInfo().PlaybackStatus.ToString() -eq 'Playing')
     $vol = $null
-    try { $v = [PolyAudio.Mixer]::Get($cur.SourceAppUserModelId, $selfPid); if ($v -ge 0) { $vol = [math]::Round($v * 100) } } catch { }
+    try { $v = [PolyAudio.Mixer]::Get($cur.SourceAppUserModelId, $selfPid); if ($v -ge 0) { $vol = [math]::Round($v * 100) } } catch { Write-Verbose "No volume session: $_" }  # not every app has a mixer session
     $current = @{ id = $cur.SourceAppUserModelId; app = (Friendly $cur.SourceAppUserModelId); title = $title; artist = $artist; playing = $playing; volume = $vol }
   }
   Send @{ sessions = $list; current = $current }

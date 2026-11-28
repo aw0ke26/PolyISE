@@ -62,7 +62,7 @@ test('catalog/catalog.json', () => {
 await runQueue();
 console.log('JavaScript syntax');
 const jsFiles = ['main.js', 'preload.js', ...['src/main', 'renderer', 'test'].flatMap((d) =>
-  fs.readdirSync(path.join(root, d)).filter((f) => f.endsWith('.js')).map((f) => `${d}/${f}`))];
+  fs.readdirSync(path.join(root, d)).filter((f) => f.endsWith('.js')).map((f) => `${d}/${f}`)), 'scripts/dist.js'];
 for (const f of jsFiles) test(f, () => execFileSync(process.execPath, ['--check', path.join(root, f)], { stdio: 'pipe' }));
 
 await runQueue();

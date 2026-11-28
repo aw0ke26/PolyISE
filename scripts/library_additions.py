@@ -1,5 +1,5 @@
 # Adds commands to library/*.json (keeps existing entries; skips names already present).
-# Run: python3 build/library_additions.py
+# Run: python3 scripts/library_additions.py
 import json, os
 
 ROOT = os.path.join(os.path.dirname(__file__), '..', 'library')

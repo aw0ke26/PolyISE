@@ -1,5 +1,5 @@
-// Central place for every folder the app uses. Everything lives next to the app
-// (portable), so the whole thing can run from a USB drive.
+// Central place for every folder the app uses. Installed copies keep their data in
+// %LOCALAPPDATA%\POLY-ISE-Data; portable and from-source copies keep it next to the app.
 const path = require('path');
 const fs = require('fs');
 const { app } = require('electron');
