@@ -113,7 +113,7 @@ ipcMain.handle('app:init', async () => {
   return {
     profiles: out, settings, status: servers.status(),
     catalogRepo: config.catalogRepo, scratch: paths.scratch, mediaAvailable: media.available(),
-    version: app.getVersion()
+    version: require('./package.json').version
   };
 });
 
