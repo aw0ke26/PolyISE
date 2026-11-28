@@ -42,6 +42,10 @@ The installer ships sample test data, and the first launch sets up these folders
 
 Use the variables so one script works in both modes: `Import-Csv "$env:POLY_DATA\students.csv"`. Files written to `POLY_OUTPUT` stay on this PC after the sandbox is wiped, so treat that folder's contents as untrusted: a Learning script can put any file there. Delete a test file to get the original back on the next launch. Portable installs keep `practice\` next to POLY-ISE.exe instead.
 
+## Skins and settings
+
+The gear button opens Settings: sound and typing-sound volume, skin, accent colour, editor font size, word wrap and minimap. Skins: Chrome, Aqua Ice, Bubblegum and Key Lime (light), Graphite, Midnight, Ember and Abyss (dark), and Sentry, a 90s-movie hacker look borrowed from QuickSentry. All sounds are synthesized in code; there are no audio files.
+
 ## Command library
 
 Each language has its own library of drag-and-drop snippets in `library/<lang>.json`. The **+** button at the top of the library adds your own command (name, description, category, code). Your commands are tagged **MINE**, can be edited or deleted with ✎, and are saved in `POLY-ISE-Data\data\custom-library.json`.

@@ -11,6 +11,7 @@ First public release of POLY//ISE: a Y2K-styled, ISE-like script editor for Wind
 - Bundled Y2K fonts, Monaco 0.58, visible keyboard focus, and many stability fixes.
 - New Settings window (gear button): sound volume, typing sounds, skin, accent, editor font size, word wrap, minimap.
 - More subtle sound effects, including soft typing ticks you can turn down or off.
+- Six new skins: Bubblegum and Key Lime (light), Midnight, Ember and Abyss (dark), and Sentry, a 90s hacker look. Skins now cover buttons, tabs, console, dialogs and the editor colours too.
 
 **New in 0.1.33**
 - Practice folders: sample test data ships with the installer and is set up on first launch in `POLY-ISE-Data\practice` (testdata, output, solutions). Learning mode maps testdata read-only and output writable, and `POLY_DATA` / `POLY_OUTPUT` work in both modes.

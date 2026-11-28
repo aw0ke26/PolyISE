@@ -16,18 +16,21 @@
   const state = { tabs: [], active: null, mode: order[0].id, libCat: 'All', libQuery: '', tabSeq: 1 };
 
   // ---------- skin / accent / sounds ----------
-  const SKINS = ['chrome', 'aqua', 'graphite'];
-  const SKIN_NAMES = { chrome: 'Chrome', aqua: 'Aqua Ice', graphite: 'Graphite' };
+  const SKINS = ['chrome', 'aqua', 'bubblegum', 'keylime', 'graphite', 'midnight', 'ember', 'abyss', 'sentry'];
+  const SKIN_NAMES = {
+    chrome: 'Chrome', aqua: 'Aqua Ice', bubblegum: 'Bubblegum', keylime: 'Key Lime',
+    graphite: 'Graphite', midnight: 'Midnight', ember: 'Ember', abyss: 'Abyss', sentry: 'Sentry'
+  };
   let editorReady = false; // applySkin runs once before the editor exists
   function applySkin() {
     document.body.dataset.skin = settings.skin || 'chrome';
     document.documentElement.style.setProperty('--accent', settings.accent || '#b8f26b');
-    $('stSkin').textContent = 'Skin: ' + SKIN_NAMES[settings.skin || 'chrome'];
+    $('stSkin').textContent = 'Skin: ' + (SKIN_NAMES[settings.skin] || 'Chrome');
     Sounds.enabled = settings.sounds !== false;
     Sounds.typing = settings.typingSounds !== false;
     Sounds.setVolume((settings.volume ?? 80) / 100);
     Sounds.typingVolume = (settings.typingVolume ?? 60) / 100;
-    if (editorReady) applyEditorPrefs();
+    if (editorReady) { applyEditorPrefs(); monaco.editor.setTheme(themeFor(settings.skin)); }
   }
   applySkin();
   $('btnSkin').onclick = async () => {
@@ -42,22 +45,43 @@
     require.config({ paths: { vs: '../node_modules/monaco-editor/min/vs' } });
     require(['vs/editor/editor.main'], resolve);
   });
+  // dark skins get an editor that matches them; the rest share the original 'polyise' theme
+  const EDITOR_THEMES = {
+    midnight: { bg: '0a1024', line: '13204a', cursor: '7fd3ff' },
+    ember: { bg: '140c08', line: '2a170d', cursor: 'ff8a3d', rules: [{ token: 'string', foreground: 'ffc27a' }, { token: 'keyword', foreground: 'ff6a00' }] },
+    abyss: { bg: '04131a', line: '0b2a33', cursor: '5fffe0', rules: [{ token: 'string', foreground: '5fffe0' }, { token: 'keyword', foreground: '8fb8ff' }] },
+    sentry: {
+      bg: '05070d', line: '0f1630', cursor: 'b6ff3b',
+      rules: [
+        { token: '', foreground: 'c9ff6b' }, { token: 'comment', foreground: '56607f', fontStyle: 'italic' },
+        { token: 'string', foreground: 'b6ff3b' }, { token: 'keyword', foreground: 'ff3fd2' },
+        { token: 'number', foreground: 'ffb627' }, { token: 'variable', foreground: 'd9caff' }, { token: 'type', foreground: '8b5cff' }
+      ]
+    }
+  };
+  const themeFor = (skin) => (EDITOR_THEMES[skin] ? 'polyise-' + skin : 'polyise');
+  const BASE_RULES = [
+    { token: 'comment', foreground: '7b93ad', fontStyle: 'italic' },
+    { token: 'string', foreground: 'b8f26b' },
+    { token: 'keyword', foreground: 'ff9ad5' },
+    { token: 'number', foreground: 'c9a7ff' },
+    { token: 'variable', foreground: '7fd8ff' },
+    { token: 'type', foreground: '6ee7c8' },
+    { token: 'tag', foreground: 'ff9ad5' },
+    { token: 'attribute.name', foreground: 'ffb38a' }
+  ];
+  for (const [name, t] of Object.entries(EDITOR_THEMES)) {
+    monaco.editor.defineTheme('polyise-' + name, {
+      base: 'vs-dark', inherit: true, rules: [...BASE_RULES, ...(t.rules || [])],
+      colors: { 'editor.background': '#' + t.bg, 'editor.lineHighlightBackground': '#' + t.line, 'editorCursor.foreground': '#' + t.cursor }
+    });
+  }
   monaco.editor.defineTheme('polyise', {
-    base: 'vs-dark', inherit: true,
-    rules: [
-      { token: 'comment', foreground: '7b93ad', fontStyle: 'italic' },
-      { token: 'string', foreground: 'b8f26b' },
-      { token: 'keyword', foreground: 'ff9ad5' },
-      { token: 'number', foreground: 'c9a7ff' },
-      { token: 'variable', foreground: '7fd8ff' },
-      { token: 'type', foreground: '6ee7c8' },
-      { token: 'tag', foreground: 'ff9ad5' },
-      { token: 'attribute.name', foreground: 'ffb38a' }
-    ],
+    base: 'vs-dark', inherit: true, rules: BASE_RULES,
     colors: { 'editor.background': '#0e1522', 'editor.lineHighlightBackground': '#16223a', 'editorLineNumber.foreground': '#7186a4', 'editorCursor.foreground': '#b8f26b' }
   });
   const editor = monaco.editor.create($('editor'), {
-    theme: 'polyise', automaticLayout: true, fontSize: 14, fontFamily: "'Cascadia Code', Consolas, monospace",
+    theme: themeFor(settings.skin), automaticLayout: true, fontSize: 14, fontFamily: "'Cascadia Code', Consolas, monospace",
     minimap: { enabled: false }, scrollBeyondLastLine: false, smoothScrolling: true, cursorSmoothCaretAnimation: 'on',
     dropIntoEditor: { enabled: false }, renderLineHighlight: 'all', padding: { top: 4 }
   });
