@@ -54,7 +54,7 @@
         <button class="gloss-btn green" id="btnRun"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 2l9 5-9 5z" fill="#fff"/></svg><span id="runLabel">Run</span><kbd>F5</kbd></button>
         <button class="gloss-btn blue" id="btnRunSel">Run Selection<kbd>F8</kbd></button>
         <button class="chrome-btn" id="btnStop"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="1" y="1" width="10" height="10" rx="2" fill="#b3261e"/></svg>Stop</button>
-        <button class="mode-switch" id="modeSwitch" role="switch" aria-checked="false" aria-label="Live mode" title="Learning: scripts run in a disposable sandbox. Live: scripts run on this PC (needs admin approval).">
+        <button class="mode-switch" id="modeSwitch" role="switch" aria-checked="false" aria-label="Live mode" title="Learning: scripts run in a disposable sandbox. Live: scripts run on this PC as you (confirm + Windows UAC prompt, not admin).">
           <span class="ms-label ms-learn">LEARNING</span><span class="ms-label ms-live">LIVE</span><span class="ms-knob" aria-hidden="true"></span>
         </button>
         <div class="spacer"></div>
@@ -194,7 +194,7 @@
     <p class="setup-intro">Windows Sandbox isn't turned on for this PC yet. Turning it on needs an administrator and a restart, and the PC's virtualization must be enabled in BIOS (it usually is).</p>
     <div class="modal-actions">
       <button class="chrome-btn" data-close>Close</button>
-      <button class="chrome-btn" id="sbLive">Switch to Live (admin)</button>
+      <button class="chrome-btn" id="sbLive">Switch to Live</button>
       <button class="gloss-btn green" id="sbEnable">Turn on Windows Sandbox (admin)</button>
     </div>
   </div>
@@ -204,7 +204,7 @@
 <div class="overlay" id="setupModal" hidden>
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="setupTitle">
     <div class="modal-pod" id="setupTitle">SETUP</div>
-    <p class="setup-intro">Pick what to install. Everything goes into this app's own folder, no admin rights needed. Each download is checked against the vendor's published SHA-256 when one exists. You can change this later in Servers.</p>
+    <p class="setup-intro">Pick what to install. Everything goes into POLY-ISE's own data folder, no admin rights needed. Each download is checked against the vendor's published checksum; if a vendor publishes none, you'll be asked first. You can change this later in Servers.</p>
     <div class="setup-list" id="setupList"></div>
     <div class="setup-foot"><span id="setupNote"></span></div>
     <div class="modal-actions" id="setupActions">

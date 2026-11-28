@@ -136,12 +136,16 @@ ipcMain.handle('file:open', async () => {
   const filters = [{ name: 'Scripts', extensions: [...new Set(Object.values(profiles).flatMap((p) => p.extensions.map((e) => e.slice(1))))] }, { name: 'All files', extensions: ['*'] }];
   const res = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], filters });
   if (res.canceled) return [];
-  return res.filePaths.map((f) => {
+  return res.filePaths.flatMap((f) => {
     const p = profileForFile(profiles, f);
-    let content = fs.readFileSync(f, 'utf8');
+    let content;
+    try { content = fs.readFileSync(f, 'utf8'); } catch (e) {
+      send('console:data', { stream: 'err', text: `Couldn't open ${path.basename(f)}: ${e.message}\n` });
+      return [];
+    }
     if (content.startsWith(BOM)) { content = content.slice(1); hadBom.add(key(f)); }
     userFiles.add(key(f));
-    return { path: f, content, langId: p ? p.id : null };
+    return [{ path: f, content, langId: p ? p.id : null }];
   });
 });
 
@@ -157,7 +161,10 @@ ipcMain.handle('file:save', async (_e, { filePath, content, langId, saveAs }) =>
     if (res.canceled) return null;
     target = res.filePath;
   }
-  writeText(target, content);
+  try { writeText(target, content); } catch (e) {
+    send('console:data', { stream: 'err', text: `Couldn't save ${path.basename(target)}: ${e.message}\n` });
+    return null;
+  }
   userFiles.add(key(target));
   return target;
 });

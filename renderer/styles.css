@@ -414,7 +414,24 @@ body.locked .shell { pointer-events: none; }
 body.locked #setupModal .modal-close, body.locked #setupSkip { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .liquid, .liquid::before, .bubble { animation: none !important; }
+  /* M22: no shine sweeps, pops, pulses or springy movement when the OS asks for less motion */
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+/* M22: a visible "jewel" focus ring for keyboard users on every interactive control */
+button:focus-visible, [role="tab"]:focus-visible, [role="switch"]:focus-visible, a:focus-visible,
+input:focus-visible, select:focus-visible, textarea:focus-visible, .lib-item:focus-visible, .chip:focus-visible {
+  outline: 2px solid var(--accent, #b8f26b);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(255, 255, 255, .55), 0 0 14px var(--accent, #b8f26b);
+}
+#consoleInput:focus-visible { outline: none; box-shadow: inset 0 -2px 0 var(--accent, #b8f26b), 0 0 10px var(--accent, #b8f26b); }
+
+/* M22: disabled controls look disabled: dimmed, flat, no press */
+button:disabled, button[aria-disabled="true"] {
+  opacity: .45; filter: grayscale(.5); cursor: default; box-shadow: none !important; transform: none !important;
+}
+button:disabled:active { transform: none !important; }
 
 .sm-table .sm-h { color: #1b2430; }
 .sm-settings .mono-box { color: var(--input-ink); background: var(--input-bg); border-color: var(--chip-border); }

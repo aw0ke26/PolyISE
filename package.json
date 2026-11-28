@@ -1,7 +1,7 @@
 {
   "name": "polyise",
   "productName": "POLY-ISE",
-  "version": "0.1.33",
+  "version": "0.1.34",
   "description": "Y2K-styled ISE-like multi-language script editor and tester",
   "main": "main.js",
   "private": true,
