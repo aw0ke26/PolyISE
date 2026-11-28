@@ -186,19 +186,24 @@ ipcMain.handle('run:file', async (_e, msg) => {
   const own = typeof filePath === 'string' ? path.extname(filePath).toLowerCase() : '';
   const ext = p.extensions.includes(own) ? own : p.extensions[0];
   const label = filePath ? path.basename(filePath) : `${id}${ext}`;
-  if (mode === 'learning') {
-    // Learning never writes the user's file: the sandbox runs a scratch copy of the editor text.
-    sandbox.run(p, scratchCopy(id, ext, content), id, label);
-    return { saved: false };
+  try {
+    if (mode === 'learning') {
+      // Learning never writes the user's file: the sandbox runs a scratch copy of the editor text.
+      sandbox.run(p, scratchCopy(id, ext, content), id, label);
+      return { saved: false };
+    }
+    // Live, like PowerShell ISE: run what's in the editor. A file the user opened is saved in place
+    // first (so its folder, imports and $PSScriptRoot still work) and the tab is marked saved.
+    if (isUserFile(filePath)) {
+      writeText(filePath, content);
+      runner.run(p, filePath, id);
+      return { saved: true };
+    }
+    runner.run(p, scratchCopy(id, ext, content), id);
+  } catch (e) {
+    // read-only file, full disk, file locked by another program...
+    send('console:data', { stream: 'err', text: `Couldn't start ${label}: ${e.message}\n`, tabId: id });
   }
-  // Live, like PowerShell ISE: run what's in the editor. A file the user opened is saved in place
-  // first (so its folder, imports and $PSScriptRoot still work) and the tab is marked saved.
-  if (isUserFile(filePath)) {
-    writeText(filePath, content);
-    runner.run(p, filePath, id);
-    return { saved: true };
-  }
-  runner.run(p, scratchCopy(id, ext, content), id);
   return { saved: false };
 });
 
@@ -206,11 +211,15 @@ ipcMain.handle('run:selection', (_e, msg) => {
   const { langId, code, tabId } = msg || {};
   const p = prof(langId);
   if (!p || typeof code !== 'string') return;
-  if (mode === 'learning') {
-    // No persistent session inside the sandbox: run the selection as its own script.
-    const id = checkTab(tabId);
-    sandbox.run(p, scratchCopy(`selection-${id}`, p.extensions[0], code), id, 'selection');
-  } else runner.runSelection(p, code);
+  try {
+    if (mode === 'learning') {
+      // No persistent session inside the sandbox: run the selection as its own script.
+      const id = checkTab(tabId);
+      sandbox.run(p, scratchCopy(`selection-${id}`, p.extensions[0], code), id, 'selection');
+    } else runner.runSelection(p, code);
+  } catch (e) {
+    send('console:data', { stream: 'err', text: `Couldn't run the selection: ${e.message}\n` });
+  }
 });
 ipcMain.handle('run:stop', (_e, tabId) => { const id = tabId ? checkTab(tabId) : null; sandbox.stop(id); runner.stop(id); });
 ipcMain.handle('console:input', (_e, msg) => {
@@ -313,7 +322,9 @@ ipcMain.handle('lsp:request', (_e, msg) => {
 });
 
 // Music helper verbs only (L9).
-const MEDIA_CMD = /^(status|toggle|play|pause|next|prev|vol \d{1,3}|select [\w.!:\\ -]{1,200})$/;
+// select takes an app id, which can be a path with braces ({GUID}\VideoLAN\VLC\vlc.exe); the helper
+// only compares it, so anything but a line break is fine.
+const MEDIA_CMD = /^(status|toggle|play|pause|next|prev|vol \d{1,3}|select [^\r\n\0]{1,260})$/;
 ipcMain.on('media:cmd', (_e, line) => { const l = String(line); if (MEDIA_CMD.test(l)) media.cmd(l); });
 
 ipcMain.on('win:minimize', () => win.minimize());

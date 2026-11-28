@@ -304,11 +304,19 @@
     pending.push([stream, text]);
     if (!flushQueued) { flushQueued = true; requestAnimationFrame(flush); }
   }
+  // Output from a background tab gets its name in front of each line. Chunks can split a line,
+  // so only prefix where a line actually starts.
+  const midLine = new Set();
   window.poly.onConsole(({ stream, text, tabId }) => {
     if (tabId && tabId !== state.active) {
       const t = state.tabs.find((x) => x.id === tabId);
-      if (t) text = text.replace(/^(?=.)/gm, `[${t.title}] `);
+      if (t) {
+        const tag = `[${t.title}] `;
+        text = text.replace(/\n(?=.)/g, '\n' + tag);
+        if (!midLine.has(tabId) && text) text = tag + text;
+      }
     }
+    if (tabId) { if (text.endsWith('\n')) midLine.delete(tabId); else if (text) midLine.add(tabId); }
     write(stream, text);
   });
   // Which tabs have a script running right now.
@@ -334,7 +342,10 @@
     if (!t) return;
     Sounds.run();
     if (profiles[t.langId].mode === 'preview') { updatePreview(); return; }
-    const res = await window.poly.runFile({ langId: t.langId, filePath: t.filePath, content: t.model.getValue(), tabId: t.id });
+    let res = null;
+    try { res = await window.poly.runFile({ langId: t.langId, filePath: t.filePath, content: t.model.getValue(), tabId: t.id }); } catch (err) {
+      write('err', String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '') + '\n');
+    }
     // Live saves an opened file in place before running it (ISE behaviour); Learning never does.
     if (res && res.saved && t.dirty) { t.dirty = false; renderTabs(); }
   }
@@ -386,8 +397,7 @@
     if (document.body.classList.contains('locked')) { e.preventDefault(); e.stopPropagation(); return; }
     if (e.key === 'F5') { e.preventDefault(); run(); }
     if (e.key === 'F8') { e.preventDefault(); runSelection(); }
-    if (document.body.classList.contains('locked')) { e.preventDefault(); return; }
-    if (e.key === 'Escape') document.querySelectorAll('.overlay').forEach((o) => { o.hidden = true; });
+    if (e.key === 'Escape') document.querySelectorAll('.overlay:not(#setupModal)').forEach((o) => { o.hidden = true; });
   });
   editor.onDidChangeCursorPosition((e) => { $('stPos').textContent = `Ln ${e.position.lineNumber}, Col ${e.position.column}`; });
 
@@ -656,7 +666,7 @@
     const item = { name, desc: $('cmdDesc').value.trim(), cat: $('cmdCat').value.trim() || 'My commands', snippet };
     const items = [...(profiles[state.mode].customItems || [])];
     if (cmdEditing === null) items.unshift(item); else items[cmdEditing] = item;
-    await saveCustom(items);
+    try { await saveCustom(items); } catch { Sounds.error(); return; }
     Sounds.click();
     $('cmdModal').hidden = true;
   };
@@ -665,7 +675,7 @@
     const items = [...profiles[state.mode].customItems];
     const [gone] = items.splice(cmdEditing, 1);
     if (!confirmDelete(gone.name)) return;
-    await saveCustom(items);
+    try { await saveCustom(items); } catch { Sounds.error(); return; }
     $('cmdModal').hidden = true;
   };
   // Two-step delete: the first click arms the button, the second deletes.
@@ -900,7 +910,11 @@
     $('setupNote').textContent = 'Installing… the app is locked to this window until it finishes. Details also go to the console.';
     renderSetup();
     const clockTimer = setInterval(renderSetup, 1000);
-    const res = await window.poly.setupRun(ids);
+    let res;
+    try { res = await window.poly.setupRun(ids); } catch (err) {
+      const msg = String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+      res = ids.map((id) => ({ id, ok: false, error: msg }));
+    }
     clearInterval(clockTimer);
     setupBusy = false; $('setupGo').disabled = false; $('setupSkip').disabled = false;
     // Stay locked until the user acknowledges the result with Continue.
