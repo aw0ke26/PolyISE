@@ -2,22 +2,54 @@
 // stops servers automatically based on which language tabs are open.
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
+const crypto = require('crypto');
 const { pathToFileURL } = require('url');
-const { paths, readJson, writeJson, fill } = require('./paths');
+const { paths, readJson, writeJson, fill, cacheEnv } = require('./paths');
 const { findRuntime, clearRuntimeCache } = require('./profiles');
 const { LspConnection } = require('./lsp');
-const { download, verify, expandZip } = require('./download');
+const { download, hashMatches, expandZip, isHttps } = require('./download');
+const { safeId } = require('./safety');
 const { resolve } = require('./resolve');
 
+// Exact, pinned package specs only: name@1.2.3 (npm) and module@v1.2.3 (Go).
+const NPM_PKG = /^(@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*@\d+\.\d+\.\d+$/;
+const GO_PKG = /^[a-z0-9.-]+(\/[A-Za-z0-9._~-]+)+@v\d+\.\d+\.\d+$/;
+
+// get-pip.py pinned to a commit of github.com/pypa/get-pip, with its SHA-256.
+const GET_PIP = {
+  url: 'https://raw.githubusercontent.com/pypa/get-pip/8c427468071b5d15717839ffd76c53a96df8b703/public/get-pip.py',
+  sha256: '356e0d0de21cdc348c3394084d90939b85e4246c4d14c76aee6ca4f46646ea98'
+};
+
+// Replace `dir` with the finished `stage` folder. Antivirus often holds fresh files for a
+// moment, so retry the rename, and fall back to copying.
+function swapInto(stage, dir) {
+  const rm = (p) => fs.rmSync(p, { recursive: true, force: true, maxRetries: 20, retryDelay: 300 });
+  const old = dir + '.old';
+  rm(old);
+  if (fs.existsSync(dir)) {
+    try { fs.renameSync(dir, old); } catch { rm(dir); }
+  }
+  for (let i = 0; i < 10; i++) {
+    try { fs.renameSync(stage, dir); rm(old); return; } catch { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500); }
+  }
+  fs.cpSync(stage, dir, { recursive: true, force: true });
+  rm(stage);
+  rm(old);
+}
+
 class ServerManager {
-  constructor({ profiles, settings, config, send, env }) {
+  constructor({ profiles, settings, config, send, env, confirmUnhashed }) {
+    // Asked when a vendor publishes no checksum for a file; resolves true only if the user agrees.
+    this.confirmUnhashed = confirmUnhashed || (async () => false);
     this.profiles = profiles;
     this.settings = settings;   // live object; saved by main.js
     this.config = config;
     this.send = send;
     this.env = env;             // () => process env with runtimes on PATH
     this.catalog = readJson(paths.catalog, { servers: {}, runtimes: {} });
+    for (const kind of ['servers', 'runtimes']) for (const id of Object.keys(this.catalog[kind] || {})) safeId(id);
     this.conns = {};            // langId -> LspConnection
     this.docs = new Map();      // uri -> { langId, text, version }
     this.openCount = {};        // langId -> number of open tabs
@@ -25,17 +57,43 @@ class ServerManager {
     this.busy = {};             // id -> progress 0..1
   }
 
+  // Optional remote catalog (config.catalogUrl). It must be HTTPS and match config.catalogSha256,
+  // and it can only update data on entries that already exist locally: a newer pinned
+  // version/url/hash, or exact npm package versions. It can never add entries, install types,
+  // launch commands, scripts or environment variables.
   async refreshRemoteCatalog() {
-    if (!this.config.catalogUrl) return;
+    const url = this.config.catalogUrl;
+    if (!url) return;
+    const pin = String(this.config.catalogSha256 || '').toLowerCase();
+    const note = (t) => this.send('console:data', { stream: 'sys', text: `Remote catalog: ${t}\n` });
+    if (!isHttps(url)) return note('ignored (catalogUrl must be https).');
+    if (!/^[0-9a-f]{64}$/.test(pin)) return note('ignored (set catalogSha256 to the file\'s SHA-256).');
     try {
-      const res = await fetch(this.config.catalogUrl);
-      if (!res.ok) return;
-      const remote = await res.json();
-      this.catalog = {
-        servers: { ...this.catalog.servers, ...(remote.servers || {}) },
-        runtimes: { ...this.catalog.runtimes, ...(remote.runtimes || {}) }
-      };
-    } catch { /* offline is fine: keep the local catalog */ }
+      const res = await fetch(url, { signal: AbortSignal.timeout(8000), headers: { 'User-Agent': 'POLY-ISE' } });
+      if (!res.ok || !isHttps(res.url)) return note(`not loaded (${res.status}).`);
+      const text = await res.text();
+      if (crypto.createHash('sha256').update(text).digest('hex') !== pin) return note('rejected (SHA-256 does not match catalogSha256).');
+      this.mergeRemote(JSON.parse(text));
+      this.pushStatus();
+    } catch (e) { note(`not loaded (${e.message}); using the built-in catalog.`); }
+  }
+
+  mergeRemote(remote) {
+    const okHash = (h) => /^([0-9a-f]{64}|[0-9a-f]{128})$/i.test(String(h || ''));
+    for (const kind of ['servers', 'runtimes']) {
+      for (const [id, r] of Object.entries((remote && remote[kind]) || {})) {
+        const local = this.catalog[kind][id];
+        if (!local || !r || typeof r !== 'object') continue;          // no new entries
+        if (r.type && r.type !== local.type) continue;                 // no new install types
+        const next = { ...local };
+        if (r.pin && isHttps(r.pin.url) && okHash(r.pin.sha256) && typeof r.pin.version === 'string') {
+          next.source = { ...(local.source || {}), pin: { version: r.pin.version, url: r.pin.url, sha256: r.pin.sha256 } };
+        }
+        if (local.type === 'npm' && Array.isArray(r.packages) && r.packages.every((x) => NPM_PKG.test(x))) next.packages = r.packages.slice(0, 10);
+        if (local.type === 'go' && typeof r.package === 'string' && GO_PKG.test(r.package)) next.package = r.package;
+        this.catalog[kind][id] = next;
+      }
+    }
   }
 
   // ---------- status ----------
@@ -87,72 +145,96 @@ class ServerManager {
   }
 
   // ---------- installs ----------
-  runCmd(cmdLine, extraEnv = {}) {
+  // Run a program with an argument list (no shell, so nothing in the args is interpreted).
+  runFile(file, args, extraEnv = {}) {
     return new Promise((resolve, reject) => {
-      const proc = spawn(cmdLine, { shell: true, windowsHide: true, env: { ...this.env(), ...extraEnv } });
-      let err = '';
+      const proc = execFile(file, args, { windowsHide: true, maxBuffer: 1 << 26, timeout: 30 * 60000, env: { ...this.env(), ...cacheEnv(), ...extraEnv } },
+        (err, _out, stderr) => (err ? reject(new Error(String(stderr || '').trim() || err.message)) : resolve()));
       proc.stdout.on('data', (d) => this.send('console:data', { stream: 'sys', text: d.toString() }));
-      proc.stderr.on('data', (d) => { err += d.toString(); });
-      proc.on('close', (code) => (code === 0 ? resolve() : reject(new Error(err.trim() || `exit code ${code}`))));
     });
   }
 
+  // npm without a shell: node.exe + npm-cli.js from the Node.js install. Lifecycle scripts are
+  // off (--ignore-scripts); the servers we install don't need them.
+  async npmInstall(dir, packages) {
+    if (!packages.every((x) => NPM_PKG.test(x))) throw new Error('Refusing npm package names that are not pinned name@x.y.z.');
+    const rt = findRuntime(this.profiles.js);
+    if (!rt.found) throw new Error('Node.js is needed first (it installs with npm).');
+    const cli = path.join(path.dirname(rt.path), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+    if (!fs.existsSync(cli)) throw new Error(`npm was not found next to ${rt.path}.`);
+    await this.runFile(rt.path, [cli, 'install', '--prefix', dir, '--no-audit', '--no-fund', '--ignore-scripts', ...packages]);
+  }
+
+  async goInstall(dir, pkg) {
+    if (!GO_PKG.test(pkg)) throw new Error(`Refusing Go package "${pkg}" (must be pinned to a version).`);
+    const rt = findRuntime(this.profiles.go);
+    if (!rt.found) throw new Error('Go is needed first.');
+    await this.runFile(rt.path, ['install', pkg], { GOBIN: dir });
+  }
+
+  // Download, check the vendor's hash (or ask the user when none is published), and unpack into
+  // a fresh folder. The old install is only replaced after everything succeeded.
   async installFromEntry(entry, dir, key, label) {
     const allowUnhashed = !!this.config.allowUnhashedDownloads;
-    fs.mkdirSync(dir, { recursive: true });
+    const stage = dir + '.new';
+    const rm = (p) => fs.rmSync(p, { recursive: true, force: true, maxRetries: 20, retryDelay: 300 });
+    rm(stage);
+    fs.mkdirSync(stage, { recursive: true });
     let info = { version: entry.version || '' };
-    if (entry.type === 'npm') {
-      // npm checks each package's integrity hash from the registry itself.
-      this.progress(key, { phase: 'install' });
-      await this.runCmd(`npm install --prefix "${dir}" --no-audit --no-fund ${entry.packages.join(' ')}`);
-      info.verified = 'npm integrity';
-    } else if (entry.type === 'go') {
-      this.progress(key, { phase: 'install' });
-      await this.runCmd(`go install ${entry.package}`, { GOBIN: dir });
-      info.verified = 'Go checksum database';
-    } else if (entry.type === 'zip' || entry.type === 'sfx') {
-      const r = await resolve(entry);
-      info = { version: r.version, url: r.url };
-      const file = path.join(paths.data, 'downloads', path.basename(new URL(r.url).pathname));
-      const actual = await download(r.url, file, (pct, bytes) => this.progress(key, { phase: 'download', pct, bytes }));
-      try {
-        info.verified = verify(actual, r.sha256, { trust: entry.trust, allowUnhashed, label });
-      } catch (e) { fs.rmSync(file, { force: true }); throw e; }
-      this.progress(key, { phase: 'unpack' });
-      info.sha256 = actual;
-      info.hashSource = r.hashSource || 'none (HTTPS only)';
-      if (entry.type === 'zip' && entry.stripTop) {
-        // Zip has one top folder (e.g. go/ or node-v24-win-x64/): unpack, then lift its contents.
-        const tmp = dir + '.tmp';
-        fs.rmSync(tmp, { recursive: true, force: true });
-        await expandZip(file, tmp);
-        const kids = fs.readdirSync(tmp);
-        const top = kids.length === 1 ? path.join(tmp, kids[0]) : tmp;
-        fs.rmSync(dir, { recursive: true, force: true });
-        fs.renameSync(top, dir);
-        fs.rmSync(tmp, { recursive: true, force: true });
-      } else if (entry.type === 'zip') {
-        await expandZip(file, dir, entry.exclude || []);
+    try {
+      if (entry.type === 'npm') {
+        // npm checks each package's integrity hash from the registry itself.
+        this.progress(key, { phase: 'install' });
+        await this.npmInstall(stage, entry.packages || []);
+        info.verified = 'npm integrity (pinned versions)';
+      } else if (entry.type === 'go') {
+        this.progress(key, { phase: 'install' });
+        await this.goInstall(stage, entry.package);
+        info.verified = 'Go checksum database (pinned version)';
+      } else if (entry.type === 'zip' || entry.type === 'sfx') {
+        const r = await resolve(entry);
+        if (!isHttps(r.url)) throw new Error(`${label}: download address is not HTTPS.`);
+        info = { version: r.version, url: r.url };
+        const file = path.join(paths.data, 'downloads', `${key.replace(/[^a-z0-9]+/gi, '-')}-${path.basename(new URL(r.url).pathname)}`);
+        const actual = await download(r.url, file, (pct, bytes) => this.progress(key, { phase: 'download', pct, bytes }));
+        try {
+          if (hashMatches(actual, r.sha256, label)) {
+            info.verified = 'checksum verified';
+            info.hashSource = r.hashSource || 'catalog';
+          } else if (allowUnhashed || await this.confirmUnhashed(label, r.url, actual.sha256)) {
+            info.verified = 'no published checksum (approved by user)';
+            info.hashSource = 'none';
+          } else {
+            throw new Error(`${label}: the vendor publishes no checksum for this file and it was not approved, so it was not installed.`);
+          }
+          info.sha256 = actual.sha256;
+          this.progress(key, { phase: 'unpack' });
+          if (entry.type === 'sfx') {
+            await this.runFile(file, ['-o' + stage, '-y']);
+          } else {
+            await expandZip(file, stage, entry.exclude || []);
+            if (entry.stripTop) {
+              // Zip has one top folder (e.g. go/ or node-v24-win-x64/): lift its contents up.
+              const kids = fs.readdirSync(stage);
+              if (kids.length === 1 && fs.statSync(path.join(stage, kids[0])).isDirectory()) {
+                const top = path.join(stage, kids[0]);
+                for (const n of fs.readdirSync(top)) fs.renameSync(path.join(top, n), path.join(stage, n));
+                rm(top);
+              }
+            }
+          }
+        } finally { fs.rmSync(file, { force: true }); }
       } else {
-        await this.runCmd(`"${file}" -o"${dir}" -y`);
+        throw new Error(`${label}: unsupported install type "${entry.type}".`);
       }
-      fs.rmSync(file, { force: true });
-    } else if (entry.type === 'script') {
-      // Vendor install scripts (dotnet-install.ps1) are fetched over HTTPS from the vendor
-      // and verify their own downloads; they aren't hash-pinned because they change often.
-      const file = path.join(paths.data, 'downloads', path.basename(new URL(entry.url).pathname));
-      await download(entry.url, file);
-      // The vendor script downloads and unpacks by itself and reports no percentage.
-      this.progress(key, { phase: 'install' });
-      await this.runCmd(`powershell -NoProfile -ExecutionPolicy Bypass -File "${file}" ${fill(entry.args || '', { dir })}`);
-      fs.rmSync(file, { force: true });
-      info.verified = 'vendor install script';
-    } else {
-      throw new Error(`${label}: unknown install type "${entry.type}".`);
+      if (entry.post === 'python-embed') { this.progress(key, { phase: 'install' }); await this.pythonEmbedPost(stage); }
+      if (entry.post === 'rust-merge') { this.progress(key, { phase: 'install' }); this.rustMergePost(stage); }
+      writeJson(path.join(stage, '.installed.json'), { ...info, at: new Date().toISOString() });
+      swapInto(stage, dir);
+    } catch (e) {
+      rm(stage);
+      throw e;
     }
-    if (entry.post === 'python-embed') { this.progress(key, { phase: 'install' }); await this.pythonEmbedPost(dir); }
-    if (entry.post === 'rust-merge') { this.progress(key, { phase: 'install' }); this.rustMergePost(dir); }
-    writeJson(path.join(dir, '.installed.json'), { ...info, at: new Date().toISOString() });
     this.send('console:data', { stream: 'sys', text: `✓ ${label} ${info.version || ''} installed (${info.verified})\n` });
   }
 
@@ -180,7 +262,8 @@ class ServerManager {
   }
 
 
-  // The embeddable Python ignores site-packages until "import site" is enabled; then add pip.
+  // The embeddable Python ignores site-packages until "import site" is enabled; then add pip
+  // from a get-pip.py pinned to one commit and checked against its SHA-256 before it runs.
   async pythonEmbedPost(dir) {
     const pth = fs.readdirSync(dir).find((f) => /^python\d+\._pth$/.test(f));
     if (pth) {
@@ -188,9 +271,11 @@ class ServerManager {
       fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace(/^#\s*import site/m, 'import site'));
     }
     const getPip = path.join(paths.data, 'downloads', 'get-pip.py');
-    await download('https://bootstrap.pypa.io/get-pip.py', getPip);
-    await this.runCmd(`"${path.join(dir, 'python.exe')}" "${getPip}" --no-warn-script-location`);
-    fs.rmSync(getPip, { force: true });
+    try {
+      const actual = await download(GET_PIP.url, getPip);
+      hashMatches(actual, GET_PIP.sha256, 'get-pip.py');
+      await this.runFile(path.join(dir, 'python.exe'), [getPip, '--no-warn-script-location']);
+    } finally { fs.rmSync(getPip, { force: true }); }
   }
 
   async installServer(langId) {
@@ -202,6 +287,7 @@ class ServerManager {
       throw new Error(`${p.lsp.name} needs Node.js first (it installs with npm).`);
     }
     const key = 'server:' + langId;
+    if (this.busy[key]) throw new Error(`${p.lsp.name} is already installing.`);
     this.progress(key, { phase: 'start' });
     try {
       await this.installFromEntry(entry, this.serverDir(p), key, p.lsp.name);
@@ -213,7 +299,7 @@ class ServerManager {
     const p = this.profiles[langId];
     if (!p || !p.lsp) return;
     await this.stopServer(langId);
-    fs.rmSync(this.serverDir(p), { recursive: true, force: true });
+    fs.rmSync(this.serverDir(p), { recursive: true, force: true, maxRetries: 20, retryDelay: 300 });
     this.pushStatus();
   }
 
@@ -222,6 +308,7 @@ class ServerManager {
     const entry = p && p.runtime && this.catalog.runtimes[p.runtime.catalog];
     if (!entry || entry.type === 'external') throw new Error('This runtime must be installed with its official installer.');
     const key = 'runtime:' + langId;
+    if (this.busy[key]) throw new Error(`${p.runtime.label} is already installing.`);
     this.progress(key, { phase: 'start' });
     try {
       await this.installFromEntry(entry, path.join(paths.runtimes, p.runtime.catalog), key, p.runtime.label);

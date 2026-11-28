@@ -7,6 +7,7 @@
 //   node    -> nodejs.org index + SHASUMS256.txt
 //   python  -> python.org; hash from python.org's release API when it provides one
 //   rust    -> static.rust-lang.org stable channel manifest; hash published in the manifest
+//   dotnet  -> Microsoft's release metadata for a channel; SHA-512 published there
 //   (none)  -> entry.url / entry.version / entry.sha256 are used as written (pinned)
 
 const UA = { 'User-Agent': 'POLY-ISE', Accept: 'application/json' };
@@ -92,6 +93,14 @@ async function rust(src) {
   return { version: ver, url, sha256: sha, hashSource: sha ? 'rust-lang.org channel manifest' : '' };
 }
 
+async function dotnet(src) {
+  const meta = await getJson(`https://builds.dotnet.microsoft.com/dotnet/release-metadata/${src.channel}/releases.json`);
+  const rel = (meta.releases || []).find((r) => r.sdk && r.sdk.version === meta['latest-sdk']) || (meta.releases || [])[0];
+  const file = rel && rel.sdk && (rel.sdk.files || []).find((f) => f.rid === 'win-x64' && /\.zip$/i.test(f.name));
+  if (!file) throw new Error(`No Windows x64 .NET ${src.channel} SDK zip in Microsoft's release list`);
+  return { version: rel.sdk.version, url: file.url, sha256: file.hash, hashSource: 'Microsoft release metadata (SHA-512)' };
+}
+
 async function resolve(entry) {
   const src = entry.source;
   if (!src) return { version: entry.version || '', url: entry.url, sha256: entry.sha256 || '', hashSource: entry.sha256 ? 'catalog' : '' };
@@ -101,6 +110,7 @@ async function resolve(entry) {
   if (src.kind === 'node') return node(src);
   if (src.kind === 'python') return python(src);
   if (src.kind === 'rust') return rust(src);
+  if (src.kind === 'dotnet') return dotnet(src);
   throw new Error(`Unknown source kind ${src.kind}`);
 }
 

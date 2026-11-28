@@ -3,7 +3,7 @@
 const { spawn, execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
-const { paths, fill } = require('./paths');
+const { paths, fill, cacheEnv } = require('./paths');
 const { findRuntime } = require('./profiles');
 
 function killTree(proc) {
@@ -88,7 +88,9 @@ class Runner {
       // Don't leave .NET build servers running in the background after a C# run.
       DOTNET_CLI_USE_MSBUILD_SERVER: '0', MSBUILDDISABLENODEREUSE: '1', UseSharedCompilation: 'false',
       // Practice folders: the same variable names Learning mode sets inside the sandbox.
-      POLY_DATA: paths.practiceData, POLY_OUTPUT: paths.practiceOutput };
+      POLY_DATA: paths.practiceData, POLY_OUTPUT: paths.practiceOutput,
+      // Tool caches stay in the app's data store, not the user profile.
+      ...cacheEnv() };
     const dotnet = path.join(paths.runtimes, 'dotnet');
     if (fs.existsSync(dotnet)) { env.DOTNET_ROOT = dotnet; env.DOTNET_CLI_TELEMETRY_OPTOUT = '1'; }
     return env;

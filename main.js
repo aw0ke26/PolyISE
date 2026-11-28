@@ -19,7 +19,17 @@ let win = null;
 const send = (channel, payload) => { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); };
 
 const runner = new Runner(send);
-const servers = new ServerManager({ profiles, settings, config, send, env: () => runner.env() });
+// Asked when a vendor publishes no checksum for a download (rare: most are verified).
+async function confirmUnhashed(label, url, sha256) {
+  const r = await dialog.showMessageBox(win, {
+    type: 'warning', buttons: ['Cancel install', 'Install anyway'], defaultId: 0, cancelId: 0, noLink: true,
+    title: 'No checksum published',
+    message: `${label} has no published checksum.`,
+    detail: `POLY-ISE can't confirm this file is exactly what the vendor released. It was downloaded over HTTPS from:\n${url}\n\nSHA-256 of the downloaded file: ${sha256}\n\nInstall it anyway?`
+  });
+  return r.response === 1;
+}
+const servers = new ServerManager({ profiles, settings, config, send, env: () => runner.env(), confirmUnhashed });
 const media = new Media(send);
 const sandbox = new Sandbox(send);
 
@@ -92,7 +102,7 @@ function scratchCopy(id, ext, text) {
 
 // ---------- IPC ----------
 ipcMain.handle('app:init', async () => {
-  await servers.refreshRemoteCatalog();
+  servers.refreshRemoteCatalog(); // never blocks the window; times out after 8 s
   const out = {};
   const custom = readJson(paths.customLibrary, {});
   for (const p of Object.values(profiles)) out[p.id] = { ...p, libraryItems: loadLibrary(p), customItems: custom[p.id] || [] };

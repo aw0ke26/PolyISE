@@ -8,7 +8,6 @@
         "repo": "PowerShell/PowerShellEditorServices",
         "asset": "^PowerShellEditorServices\\.zip$"
       },
-      "trust": "https",
       "launch": "{runtime} -NoLogo -NoProfile -ExecutionPolicy Bypass -Command \"& '{dir}\\PowerShellEditorServices\\Start-EditorServices.ps1' -HostName POLYISE -HostProfileId polyise -HostVersion 0.1.0 -BundledModulesPath '{dir}' -LogPath '{logs}\\pses.log' -SessionDetailsPath '{logs}\\pses-session.json' -FeatureFlags @() -AdditionalModules @() -Stdio\""
     },
     "pyright": {
@@ -27,7 +26,6 @@
         "repo": "OmniSharp/omnisharp-roslyn",
         "asset": "^omnisharp-win-x64(-net[\\d.]+)?\\.zip$"
       },
-      "trust": "https",
       "needsRuntime": true,
       "env": {
         "DOTNET_ROLL_FORWARD": "Major"
@@ -45,8 +43,8 @@
     },
     "gopls": {
       "type": "go",
-      "version": "latest",
-      "package": "golang.org/x/tools/gopls@latest",
+      "version": "v0.24.0",
+      "package": "golang.org/x/tools/gopls@v0.24.0",
       "needsRuntime": true,
       "launch": "\"{dir}\\gopls.exe\""
     },
@@ -57,7 +55,6 @@
         "repo": "rust-lang/rust-analyzer",
         "asset": "^rust-analyzer-x86_64-pc-windows-msvc\\.zip$"
       },
-      "trust": "https",
       "launch": "\"{dir}\\rust-analyzer.exe\""
     },
     "bashls": {
@@ -77,7 +74,6 @@
         "kind": "python",
         "series": "3.13"
       },
-      "trust": "https",
       "post": "python-embed"
     },
     "node": {
@@ -89,9 +85,11 @@
       "stripTop": true
     },
     "dotnet": {
-      "type": "script",
-      "url": "https://dot.net/v1/dotnet-install.ps1",
-      "args": "-InstallDir \"{dir}\" -Channel 10.0 -NoPath"
+      "type": "zip",
+      "source": {
+        "kind": "dotnet",
+        "channel": "10.0"
+      }
     },
     "go": {
       "type": "zip",
@@ -106,8 +104,7 @@
         "kind": "github",
         "repo": "git-for-windows/git",
         "asset": "^PortableGit-[\\d.]+-64-bit\\.7z\\.exe$"
-      },
-      "trust": "https"
+      }
     },
     "pwsh": {
       "type": "zip",
@@ -115,8 +112,7 @@
         "kind": "github",
         "repo": "PowerShell/PowerShell",
         "asset": "^PowerShell-[\\d.]+-win-x64\\.zip$"
-      },
-      "trust": "https"
+      }
     },
     "rust": {
       "type": "zip",

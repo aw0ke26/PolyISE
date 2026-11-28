@@ -25,6 +25,7 @@ const paths = {
   data: path.join(store, 'data'),
   scratch: path.join(store, 'data', 'scratch'),
   logs: path.join(store, 'data', 'logs'),
+  cache: path.join(store, 'cache'),   // npm, Go, pip and NuGet caches (never the user profile)
   settings: path.join(store, 'data', 'settings.json'),
   customLibrary: path.join(store, 'data', 'custom-library.json'), // user-added commands, kept across updates
   config: path.join(root, 'config.json'),
@@ -74,4 +75,15 @@ function fill(str, vars) {
   return String(str).replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? vars[k] : m));
 }
 
-module.exports = { paths, readJson, writeJson, fill, seedPractice };
+// Tool caches live in the app's data store, not the user profile (npm, Go, pip, NuGet).
+function cacheEnv() {
+  const c = paths.cache;
+  return {
+    npm_config_cache: path.join(c, 'npm'), npm_config_update_notifier: 'false',
+    GOPATH: path.join(c, 'go'), GOMODCACHE: path.join(c, 'go', 'pkg', 'mod'), GOCACHE: path.join(c, 'go-build'),
+    GOTELEMETRY: 'off', PIP_CACHE_DIR: path.join(c, 'pip'),
+    NUGET_PACKAGES: path.join(c, 'nuget'), DOTNET_CLI_HOME: path.join(c, 'dotnet-home')
+  };
+}
+
+module.exports = { paths, readJson, writeJson, fill, seedPractice, cacheEnv };

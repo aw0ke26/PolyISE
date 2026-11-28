@@ -57,7 +57,10 @@ function findRuntimeUncached(profile) {
   if (!rt) return { found: true, path: null, source: 'builtin' };
   for (const rel of rt.local || []) {
     const abs = path.join(rel.startsWith('runtimes') ? paths.store : paths.root, rel);
-    if (fs.existsSync(abs)) {
+    // A downloaded runtime only counts once its install finished (.installed.json is written
+    // last), so a half-finished install isn't treated as working.
+    const done = !rel.startsWith('runtimes') || fs.existsSync(path.join(paths.store, ...rel.split(/[\\/]/).slice(0, 2), '.installed.json'));
+    if (done && fs.existsSync(abs)) {
       return { found: true, path: abs, source: rel.startsWith('runtimes') && rt.bundled ? 'bundled' : 'downloaded' };
     }
   }

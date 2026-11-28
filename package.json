@@ -10,7 +10,8 @@
     "start": "electron .",
     "fetch-runtimes": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-runtimes.ps1",
     "dist": "electron-builder --win nsis",
-    "dist:folder": "electron-builder --win dir"
+    "dist:folder": "electron-builder --win dir",
+    "test": "node test/run.js"
   },
   "dependencies": {
     "monaco-editor": "0.57.0"
@@ -90,5 +91,8 @@
     },
     "afterPack": "build/afterPack.js",
     "publish": null
+  },
+  "engines": {
+    "node": ">=20"
   }
 }
