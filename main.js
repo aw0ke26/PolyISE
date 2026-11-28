@@ -9,7 +9,7 @@ const { Runner } = require('./src/main/runner');
 const { ServerManager } = require('./src/main/servers');
 const { Media } = require('./src/main/media');
 const { Sandbox, available: sandboxAvailable } = require('./src/main/sandbox');
-const { isInside, tabId: checkTab } = require('./src/main/safety');
+const { isInside, tabId: checkTab, SAFE_ID } = require('./src/main/safety');
 
 const config = readJson(paths.config, { defaults: {} });
 const settings = { ...config.defaults, ...readJson(paths.settings, {}) };
@@ -48,7 +48,7 @@ function createWindow() {
     icon: path.join(__dirname, 'renderer', 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
-      contextIsolation: true, nodeIntegration: false, sandbox: false
+      contextIsolation: true, nodeIntegration: false, sandbox: true
     }
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
@@ -103,10 +103,17 @@ ipcMain.handle('app:init', async () => {
 });
 
 // Commands the user adds to a language's library, stored outside the install folder.
+const MAX_CUSTOM = 500, MAX_SNIPPET = 20000;
 ipcMain.handle('library:saveCustom', (_e, { langId, items }) => {
+  if (!profiles[langId]) throw new Error('Unknown language');
+  if (!Array.isArray(items) || items.length > MAX_CUSTOM) throw new Error(`Up to ${MAX_CUSTOM} commands per language.`);
   const all = readJson(paths.customLibrary, {});
-  all[langId] = (items || []).map((i) => ({ name: String(i.name).slice(0, 80), desc: String(i.desc || '').slice(0, 160), cat: String(i.cat || 'My commands').slice(0, 30), snippet: String(i.snippet) }));
-  fs.writeFileSync(paths.customLibrary, JSON.stringify(all, null, 2));
+  all[langId] = items.map((i) => {
+    const snippet = String(i.snippet || '');
+    if (snippet.length > MAX_SNIPPET) throw new Error(`A command's code is limited to ${MAX_SNIPPET} characters.`);
+    return { name: String(i.name).slice(0, 80), desc: String(i.desc || '').slice(0, 160), cat: String(i.cat || 'My commands').slice(0, 30), snippet };
+  });
+  writeJson(paths.customLibrary, all);
   return all[langId];
 });
 
@@ -172,7 +179,7 @@ ipcMain.handle('run:selection', (_e, { langId, code, tabId }) => {
     sandbox.run(p, scratchCopy(`selection-${id}`, p.extensions[0], code), id, 'selection');
   } else runner.runSelection(p, code);
 });
-ipcMain.handle('run:stop', (_e, tabId) => { sandbox.stop(tabId || null); runner.stop(tabId || null); });
+ipcMain.handle('run:stop', (_e, tabId) => { const id = tabId ? checkTab(tabId) : null; sandbox.stop(id); runner.stop(id); });
 ipcMain.handle('console:input', (_e, { langId, line }) => {
   if (mode === 'learning') { send('console:data', { stream: 'sys', text: 'The live session is off in Learning mode. Put the command in the editor and press F5 to run it in the sandbox.\n' }); return; }
   if (profiles[langId]) runner.input(profiles[langId], line);
@@ -181,8 +188,17 @@ ipcMain.handle('mode:get', () => modeInfo());
 ipcMain.handle('sandbox:reset', () => sandbox.reset());
 ipcMain.handle('mode:set', async (_e, want) => {
   if (want === mode) return modeInfo();
+  if (want !== 'live' && want !== 'learning') return modeInfo();
   if (want === 'live') {
-    if (!(await uacConfirm())) { send('console:data', { stream: 'sys', text: 'Live mode not approved; staying in Learning.\n' }); return modeInfo(); }
+    // Ask in the app first (a native dialog the page can't click for itself), then UAC.
+    const ok = await dialog.showMessageBox(win, {
+      type: 'warning', buttons: ['Stay in Learning', 'Switch to Live'], defaultId: 0, cancelId: 0, noLink: true,
+      title: 'Switch to Live mode?',
+      message: 'Live runs your scripts on this PC for real.',
+      detail: 'Scripts can change files, settings and anything your Windows account can reach, including the network. ' +
+        'They run as you, not as administrator. Windows will ask you to confirm next. Live lasts until POLY-ISE closes.'
+    });
+    if (ok.response !== 1 || !(await uacConfirm())) { send('console:data', { stream: 'sys', text: 'Live mode not approved; staying in Learning.\n' }); return modeInfo(); }
     mode = 'live';
     sandbox.shutdown(); // free its memory while Live
     send('console:data', { stream: 'sys', text: 'LIVE mode: scripts now run on this PC for real.\n' });
@@ -220,7 +236,22 @@ ipcMain.handle('servers:installServer', wrap((id) => servers.installServer(id)))
 ipcMain.handle('servers:uninstallServer', wrap((id) => servers.uninstallServer(id)));
 ipcMain.handle('servers:installRuntime', wrap((id) => servers.installRuntime(id)));
 
+// Only these settings can be changed from the UI, each with its expected shape.
+const SETTING_RULES = {
+  skin: (v) => typeof v === 'string' && /^[a-z]{1,20}$/.test(v),
+  accent: (v) => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v),
+  sounds: (v) => typeof v === 'boolean',
+  autoServers: (v) => typeof v === 'boolean',
+  multiServer: (v) => typeof v === 'boolean',
+  setupDone: (v) => typeof v === 'boolean',
+  idleSeconds: (v) => Number.isInteger(v) && v >= 5 && v <= 3600,
+  pinned: (v) => Array.isArray(v) && v.length <= 20 && v.every((x) => typeof x === 'string' && SAFE_ID.test(x))
+};
 ipcMain.handle('settings:set', (_e, partial) => {
+  if (!partial || typeof partial !== 'object') throw new Error('Invalid settings');
+  for (const [k, v] of Object.entries(partial)) {
+    if (!SETTING_RULES[k] || !SETTING_RULES[k](v)) throw new Error(`Setting "${k}" was rejected.`);
+  }
   Object.assign(settings, partial);
   saveSettings();
   servers.applySettings();
@@ -230,9 +261,13 @@ ipcMain.handle('settings:set', (_e, partial) => {
 ipcMain.on('lsp:open', (_e, { uri, langId, text }) => servers.docOpen(uri, langId, text));
 ipcMain.on('lsp:change', (_e, { uri, text }) => servers.docChange(uri, text));
 ipcMain.on('lsp:close', (_e, { uri }) => servers.docClose(uri));
-ipcMain.handle('lsp:request', (_e, { langId, method, params }) => servers.request(langId, method, params));
+// The editor only asks servers for read-only help; anything else (executeCommand, edits) is dropped.
+const LSP_METHODS = new Set(['textDocument/completion', 'textDocument/hover', 'textDocument/signatureHelp', 'textDocument/definition', 'completionItem/resolve']);
+ipcMain.handle('lsp:request', (_e, { langId, method, params }) => (LSP_METHODS.has(method) ? servers.request(langId, method, params) : null));
 
-ipcMain.on('media:cmd', (_e, line) => media.cmd(String(line).slice(0, 100)));
+// Music helper verbs only (L9).
+const MEDIA_CMD = /^(status|toggle|play|pause|next|prev|vol \d{1,3}|select [\w.!:\\ -]{1,200})$/;
+ipcMain.on('media:cmd', (_e, line) => { const l = String(line); if (MEDIA_CMD.test(l)) media.cmd(l); });
 
 ipcMain.on('win:minimize', () => win.minimize());
 ipcMain.on('win:maximize', () => (win.isMaximized() ? win.unmaximize() : win.maximize()));

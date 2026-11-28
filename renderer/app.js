@@ -590,7 +590,12 @@
   }
   async function saveCustom(items) {
     const p = profiles[state.mode];
-    p.customItems = await window.poly.saveCustomLibrary(p.id, items);
+    try {
+      p.customItems = await window.poly.saveCustomLibrary(p.id, items);
+    } catch (err) {
+      $('cmdErr').textContent = String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+      throw err;
+    }
     renderLibrary();
   }
   $('btnLibAdd').onclick = () => openCmdModal(null);
