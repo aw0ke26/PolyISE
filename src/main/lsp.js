@@ -12,8 +12,11 @@ const { EventEmitter } = require('events');
 const { pathToFileURL } = require('url');
 
 class LspConnection extends EventEmitter {
-  constructor(id, cmdLine, cwd, env) {
+  // settings: per-section answers for workspace/configuration (and sent as initializationOptions),
+  // used to keep servers from running project code (build scripts, proc macros) on this PC
+  constructor(id, cmdLine, cwd, env, settings = {}) {
     super();
+    this.settings = settings;
     this.id = id;
     this.cmdLine = cmdLine;
     this.cwd = cwd;
@@ -42,6 +45,7 @@ class LspConnection extends EventEmitter {
       processId: process.pid,
       clientInfo: { name: 'POLY//ISE', version: require('../../package.json').version },
       rootUri,
+      initializationOptions: Object.values(this.settings)[0] || undefined,
       workspaceFolders: [{ uri: rootUri, name: 'workspace' }],
       capabilities: {
         textDocument: {
@@ -93,7 +97,12 @@ class LspConnection extends EventEmitter {
     if (msg.method && msg.id !== undefined) {
       // Server -> client requests. Answer the common ones so servers don't stall.
       let result = null;
-      if (msg.method === 'workspace/configuration') result = ((msg.params && msg.params.items) || []).map(() => ({}));
+      if (msg.method === 'workspace/configuration') {
+        result = ((msg.params && msg.params.items) || []).map((it) => {
+          const v = it && it.section && Object.prototype.hasOwnProperty.call(this.settings, it.section) ? this.settings[it.section] : null;
+          return v || {};
+        });
+      }
       if (msg.method === 'workspace/workspaceFolders') result = [];
       this.write({ jsonrpc: '2.0', id: msg.id, result });
       return;

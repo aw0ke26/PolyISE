@@ -14,6 +14,8 @@ const { isInside, tabId: checkTab, SAFE_ID } = require('./src/main/safety');
 const config = readJson(paths.config, { defaults: {} });
 const settings = { ...config.defaults, ...readJson(paths.settings, {}) };
 const profiles = loadProfiles();
+// Look up a language by id without ever landing on Object.prototype ('__proto__', 'constructor').
+const prof = (id) => (typeof id === 'string' && Object.prototype.hasOwnProperty.call(profiles, id) ? profiles[id] : null);
 
 // Log instead of crashing on a stray error from a child process or a broken pipe (M10).
 process.on('uncaughtException', (e) => { try { fs.appendFileSync(path.join(paths.logs, 'main-errors.log'), `${new Date().toISOString()} ${e.stack || e}\n`); } catch { /* ignore */ } });
@@ -67,6 +69,12 @@ function createWindow() {
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // The editor needs the clipboard (Monaco's Copy/Paste menu) and nothing else a page can ask
+  // for: no camera, mic, notifications, USB or geolocation.
+  const ALLOWED = new Set(['clipboard-read', 'clipboard-sanitized-write']);
+  win.webContents.session.setPermissionRequestHandler((_wc, perm, cb) => cb(ALLOWED.has(perm)));
+  win.webContents.session.setPermissionCheckHandler((_wc, perm) => ALLOWED.has(perm));
+  win.webContents.on('will-attach-webview', (e) => e.preventDefault());
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   // Don't let the window close mid-install: a half-unpacked runtime is worse than waiting.
   win.on('close', (e) => {
@@ -120,7 +128,7 @@ ipcMain.handle('app:init', async () => {
 // Commands the user adds to a language's library, stored outside the install folder.
 const MAX_CUSTOM = 500, MAX_SNIPPET = 20000;
 ipcMain.handle('library:saveCustom', (_e, { langId, items }) => {
-  if (!profiles[langId]) throw new Error('Unknown language');
+  if (!prof(langId)) throw new Error('Unknown language');
   if (!Array.isArray(items) || items.length > MAX_CUSTOM) throw new Error(`Up to ${MAX_CUSTOM} commands per language.`);
   const all = readJson(paths.customLibrary, {});
   all[langId] = items.map((i) => {
@@ -149,11 +157,12 @@ ipcMain.handle('file:open', async () => {
   });
 });
 
-ipcMain.handle('file:save', async (_e, { filePath, content, langId, saveAs }) => {
+ipcMain.handle('file:save', async (_e, msg) => {
+  const { filePath, content, langId, saveAs } = msg || {};
   // Save in place only to a file the user opened or saved through a dialog; anything else asks.
   let target = !saveAs && isUserFile(filePath) ? filePath : null;
   if (!target) {
-    const p = profiles[langId];
+    const p = prof(langId);
     const res = await dialog.showSaveDialog(win, {
       defaultPath: filePath ? path.basename(filePath) : `script${p ? p.extensions[0] : '.txt'}`,
       filters: p ? [{ name: p.name, extensions: p.extensions.map((e) => e.slice(1)) }] : []
@@ -169,8 +178,9 @@ ipcMain.handle('file:save', async (_e, { filePath, content, langId, saveAs }) =>
   return target;
 });
 
-ipcMain.handle('run:file', async (_e, { langId, filePath, content, tabId }) => {
-  const p = profiles[langId];
+ipcMain.handle('run:file', async (_e, msg) => {
+  const { langId, filePath, content, tabId } = msg || {};
+  const p = prof(langId);
   if (!p) return { saved: false };
   const id = checkTab(tabId);
   const own = typeof filePath === 'string' ? path.extname(filePath).toLowerCase() : '';
@@ -192,9 +202,10 @@ ipcMain.handle('run:file', async (_e, { langId, filePath, content, tabId }) => {
   return { saved: false };
 });
 
-ipcMain.handle('run:selection', (_e, { langId, code, tabId }) => {
-  const p = profiles[langId];
-  if (!p) return;
+ipcMain.handle('run:selection', (_e, msg) => {
+  const { langId, code, tabId } = msg || {};
+  const p = prof(langId);
+  if (!p || typeof code !== 'string') return;
   if (mode === 'learning') {
     // No persistent session inside the sandbox: run the selection as its own script.
     const id = checkTab(tabId);
@@ -202,9 +213,10 @@ ipcMain.handle('run:selection', (_e, { langId, code, tabId }) => {
   } else runner.runSelection(p, code);
 });
 ipcMain.handle('run:stop', (_e, tabId) => { const id = tabId ? checkTab(tabId) : null; sandbox.stop(id); runner.stop(id); });
-ipcMain.handle('console:input', (_e, { langId, line }) => {
+ipcMain.handle('console:input', (_e, msg) => {
+  const { langId, line } = msg || {};
   if (mode === 'learning') { send('console:data', { stream: 'sys', text: 'The live session is off in Learning mode. Put the command in the editor and press F5 to run it in the sandbox.\n' }); return; }
-  if (profiles[langId]) runner.input(profiles[langId], line);
+  if (prof(langId) && typeof line === 'string') runner.input(prof(langId), line);
 });
 ipcMain.handle('mode:get', () => modeInfo());
 ipcMain.handle('sandbox:reset', () => sandbox.reset());
@@ -239,11 +251,12 @@ ipcMain.handle('sandbox:enable', () => new Promise((resolve) => {
     "try { Start-Process -FilePath powershell.exe -ArgumentList '-NoProfile','-Command','Enable-WindowsOptionalFeature -Online -FeatureName Containers-DisposableClientVM -All -NoRestart' -Verb RunAs -Wait -ErrorAction Stop; exit 0 } catch { exit 1 }"],
     { windowsHide: true }, (err) => resolve(!err));
 }));
-ipcMain.handle('session:reset', (_e, langId) => runner.resetSession(langId));
+ipcMain.handle('session:reset', (_e, langId) => { if (prof(langId)) runner.resetSession(langId); });
 
 ipcMain.handle('servers:status', () => servers.status());
 ipcMain.handle('setup:list', () => servers.setupList());
 ipcMain.handle('setup:run', async (_e, ids) => {
+  if (!Array.isArray(ids) || !ids.every((x) => typeof x === 'string')) throw new Error('Invalid setup list');
   const blocker = powerSaveBlocker.start('prevent-app-suspension'); // keep the PC from sleeping mid-download
   let res;
   try { res = await servers.setupRun(ids); } finally { powerSaveBlocker.stop(blocker); }
@@ -252,6 +265,7 @@ ipcMain.handle('setup:run', async (_e, ids) => {
   return res;
 });
 const wrap = (fn) => async (_e, id) => {
+  if (!prof(id)) return { ok: false, error: 'Unknown language' };
   try { await fn(id); return { ok: true }; } catch (err) { send('console:data', { stream: 'err', text: err.message + '\n' }); return { ok: false, error: err.message }; }
 };
 ipcMain.handle('servers:installServer', wrap((id) => servers.installServer(id)));
@@ -278,7 +292,7 @@ const SETTING_RULES = {
 ipcMain.handle('settings:set', (_e, partial) => {
   if (!partial || typeof partial !== 'object') throw new Error('Invalid settings');
   for (const [k, v] of Object.entries(partial)) {
-    if (!SETTING_RULES[k] || !SETTING_RULES[k](v)) throw new Error(`Setting "${k}" was rejected.`);
+    if (!Object.prototype.hasOwnProperty.call(SETTING_RULES, k) || !SETTING_RULES[k](v)) throw new Error(`Setting "${k}" was rejected.`);
   }
   Object.assign(settings, partial);
   saveSettings();
@@ -286,12 +300,17 @@ ipcMain.handle('settings:set', (_e, partial) => {
   return settings;
 });
 
-ipcMain.on('lsp:open', (_e, { uri, langId, text }) => servers.docOpen(uri, langId, text));
-ipcMain.on('lsp:change', (_e, { uri, text }) => servers.docChange(uri, text));
-ipcMain.on('lsp:close', (_e, { uri }) => servers.docClose(uri));
+// Editor documents are file: URIs with text; anything else isn't one of our tabs.
+const docOk = (uri, text) => typeof uri === 'string' && uri.startsWith('file://') && uri.length < 2048 && (text === undefined || typeof text === 'string');
+ipcMain.on('lsp:open', (_e, msg) => { const { uri, langId, text } = msg || {}; if (docOk(uri, text) && prof(langId)) servers.docOpen(uri, langId, text); });
+ipcMain.on('lsp:change', (_e, msg) => { const { uri, text } = msg || {}; if (docOk(uri, text)) servers.docChange(uri, text); });
+ipcMain.on('lsp:close', (_e, msg) => { const { uri } = msg || {}; if (docOk(uri)) servers.docClose(uri); });
 // The editor only asks servers for read-only help; anything else (executeCommand, edits) is dropped.
 const LSP_METHODS = new Set(['textDocument/completion', 'textDocument/hover', 'textDocument/signatureHelp', 'textDocument/definition', 'completionItem/resolve']);
-ipcMain.handle('lsp:request', (_e, { langId, method, params }) => (LSP_METHODS.has(method) ? servers.request(langId, method, params) : null));
+ipcMain.handle('lsp:request', (_e, msg) => {
+  const { langId, method, params } = msg || {};
+  return LSP_METHODS.has(method) && prof(langId) && params && typeof params === 'object' ? servers.request(langId, method, params) : null;
+});
 
 // Music helper verbs only (L9).
 const MEDIA_CMD = /^(status|toggle|play|pause|next|prev|vol \d{1,3}|select [\w.!:\\ -]{1,200})$/;
@@ -300,7 +319,9 @@ ipcMain.on('media:cmd', (_e, line) => { const l = String(line); if (MEDIA_CMD.te
 ipcMain.on('win:minimize', () => win.minimize());
 ipcMain.on('win:maximize', () => (win.isMaximized() ? win.unmaximize() : win.maximize()));
 ipcMain.on('win:close', () => win.close());
-ipcMain.on('win:resize', (_e, { width, height }) => {
+ipcMain.on('win:resize', (_e, msg) => {
+  const { width, height } = msg || {};
+  if (!Number.isFinite(width) || !Number.isFinite(height)) return;
   const b = win.getBounds();
   win.setBounds({ x: b.x, y: b.y, width: Math.max(980, Math.round(width)), height: Math.max(640, Math.round(height)) });
 });
@@ -317,7 +338,9 @@ ipcMain.handle('settings:reset', () => {
 });
 
 ipcMain.on('open:external', (_e, url) => {
-  if (/^https:\/\//.test(url)) shell.openExternal(url);
+  let u;
+  try { u = new URL(String(url)); } catch { return; }
+  if (u.protocol === 'https:') shell.openExternal(u.href);
 });
 
 // ---------- lifecycle ----------

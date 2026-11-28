@@ -122,6 +122,21 @@ test('npm and go installs refuse unpinned or shell-looking specs', async () => {
   await assert.rejects(sm.npmInstall('x', ['pyright']), /pinned/);
   await assert.rejects(sm.goInstall('x', 'golang.org/x/tools/gopls@latest'), /pinned/);
 });
+const { writeNew, readPlain } = require('../src/main/sandbox');
+test('sandbox jobs folder: planted links are never written through or read', () => {
+  const d = fs.mkdtempSync(path.join(require('os').tmpdir(), 'polyjobs-'));
+  const victim = path.join(d, 'victim.txt');
+  fs.writeFileSync(victim, 'keep me');
+  fs.symlinkSync(victim, path.join(d, 'run.cmd'));
+  assert.throws(() => writeNew(path.join(d, 'run.cmd'), 'boom'), /EEXIST/);
+  assert.strictEqual(fs.readFileSync(victim, 'utf8'), 'keep me');
+  assert.throws(() => readPlain(path.join(d, 'run.cmd')), /not a plain file/);
+  writeNew(path.join(d, 'out.log'), 'hello');
+  const h = readPlain(path.join(d, 'out.log'));
+  fs.closeSync(h.fd);
+  assert.strictEqual(h.size, 5);
+  fs.rmSync(d, { recursive: true, force: true });
+});
 await runQueue();
 
 Module._load = realLoad;

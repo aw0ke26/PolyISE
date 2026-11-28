@@ -12,6 +12,8 @@ First public release of POLY//ISE: a Y2K-styled, ISE-like script editor for Wind
 - New Settings window (gear button): sound volume, typing sounds, skin, accent, editor font size, word wrap, minimap.
 - More subtle sound effects, including soft typing ticks you can turn down or off.
 - Six new skins: Bubblegum and Key Lime (light), Midnight, Ember and Abyss (dark), and Sentry, a 90s hacker look. Skins now cover buttons, tabs, console, dialogs and the editor colours too.
+- Every button follows the skin, clicks are pitched to the size of the button, and each skin has its own sound flavour.
+- Security hardening: the sandbox's shared jobs folder can't be used to write or read files elsewhere on this PC, rust-analyzer no longer runs a project's build scripts or proc macros, gopls can't fetch other Go toolchains, the window refuses every browser permission except the clipboard, and the page no longer allows `eval`.
 
 **New in 0.1.33**
 - Practice folders: sample test data ships with the installer and is set up on first launch in `POLY-ISE-Data\practice` (testdata, output, solutions). Learning mode maps testdata read-only and output writable, and `POLY_DATA` / `POLY_OUTPUT` work in both modes.

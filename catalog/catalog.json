@@ -8,7 +8,7 @@
         "repo": "PowerShell/PowerShellEditorServices",
         "asset": "^PowerShellEditorServices\\.zip$"
       },
-      "launch": "{runtime} -NoLogo -NoProfile -ExecutionPolicy Bypass -Command \"& '{dir}\\PowerShellEditorServices\\Start-EditorServices.ps1' -HostName POLYISE -HostProfileId polyise -HostVersion 0.1.0 -BundledModulesPath '{dir}' -LogPath '{logs}\\pses.log' -SessionDetailsPath '{logs}\\pses-session.json' -FeatureFlags @() -AdditionalModules @() -Stdio\""
+      "launch": "{runtime} -NoLogo -NoProfile -ExecutionPolicy Bypass -Command \"& '{dirPs}\\PowerShellEditorServices\\Start-EditorServices.ps1' -HostName POLYISE -HostProfileId polyise -HostVersion 0.1.0 -BundledModulesPath '{dirPs}' -LogPath '{logsPs}\\pses.log' -SessionDetailsPath '{logsPs}\\pses-session.json' -FeatureFlags @() -AdditionalModules @() -Stdio\""
     },
     "pyright": {
       "type": "npm",
@@ -46,7 +46,11 @@
       "version": "v0.24.0",
       "package": "golang.org/x/tools/gopls@v0.24.0",
       "needsRuntime": true,
-      "launch": "\"{dir}\\gopls.exe\""
+      "launch": "\"{dir}\\gopls.exe\"",
+      "env": {
+        "GOTOOLCHAIN": "local",
+        "GOFLAGS": "-mod=readonly"
+      }
     },
     "rust-analyzer": {
       "type": "zip",
@@ -55,7 +59,23 @@
         "repo": "rust-lang/rust-analyzer",
         "asset": "^rust-analyzer-x86_64-pc-windows-msvc\\.zip$"
       },
-      "launch": "\"{dir}\\rust-analyzer.exe\""
+      "launch": "\"{dir}\\rust-analyzer.exe\"",
+      "settings": {
+        "rust-analyzer": {
+          "cargo": {
+            "buildScripts": {
+              "enable": false
+            }
+          },
+          "procMacro": {
+            "enable": false
+          },
+          "checkOnSave": false,
+          "check": {
+            "invocationStrategy": "once"
+          }
+        }
+      }
     },
     "bashls": {
       "type": "npm",

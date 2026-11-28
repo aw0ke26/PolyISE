@@ -361,7 +361,9 @@ class ServerManager {
     const entry = this.serverEntry(p);
     if (!entry || !entry.launch) return;
     const rt = findRuntime(p);
-    const vars = { dir: this.serverDir(p), root: paths.root, logs: paths.logs, runtime: rt.path ? `"${rt.path}"` : '' };
+    const vars = { dir: this.serverDir(p), root: paths.root, logs: paths.logs, runtime: rt.path ? `"${rt.path}"` : '',
+      // inside a single-quoted PowerShell string a ' has to be doubled (C:\Users\O'Brien)
+      dirPs: this.serverDir(p).replace(/'/g, "''"), logsPs: paths.logs.replace(/'/g, "''") };
     // launch is a command, or a list of { if: <file that must exist>, cmd } tried in order
     // (release layouts change between versions, e.g. OmniSharp.exe vs OmniSharp.dll).
     let launch = entry.launch;
@@ -374,7 +376,7 @@ class ServerManager {
       launch = hit.cmd;
     }
     const cmd = fill(launch, vars);
-    const conn = new LspConnection(langId, cmd, paths.scratch, { ...this.env(), ...(entry.env || {}) });
+    const conn = new LspConnection(langId, cmd, paths.scratch, { ...this.env(), ...(entry.env || {}) }, entry.settings || {});
     this.conns[langId] = conn;
     const logFile = path.join(paths.logs, `lsp-${langId}.log`);
     conn.on('log', (t) => fs.appendFile(logFile, t, () => {}));

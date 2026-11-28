@@ -7,6 +7,7 @@
 // Silence: on Windows 11 24H2+ the `wsb` command starts it with no window at all; on older
 // builds the sandbox window is hidden as soon as it appears.
 const fs = require('fs');
+const crypto = require('crypto');
 const path = require('path');
 const { spawn, execFile, execFileSync } = require('child_process');
 const { paths, fill } = require('./paths');
@@ -15,6 +16,23 @@ const { findRuntime, onPath } = require('./profiles');
 const SANDBOX_EXE = path.join(process.env.windir || 'C:\\Windows', 'System32', 'WindowsSandbox.exe');
 const BOX = 'C:\\poly';
 const xml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+// The jobs folder is writable from inside the sandbox, so anything the sandbox planted there
+// (a link where our next file is going to land) must never be followed. Files are created
+// exclusively ('wx' fails if the name exists, link or not), and ids aren't guessable.
+const writeNew = (f, data) => fs.writeFileSync(f, data, { flag: 'wx' });
+
+// Read a file the sandbox wrote, refusing links and anything swapped in between the checks.
+function readPlain(file, max) {
+  const st = fs.lstatSync(file, { bigint: true });
+  if (st.isSymbolicLink() || !st.isFile()) throw Object.assign(new Error('not a plain file'), { code: 'ENOTPLAIN' });
+  const fd = fs.openSync(file, 'r');
+  try {
+    const fst = fs.fstatSync(fd, { bigint: true });
+    if (fst.ino !== st.ino || fst.dev !== st.dev || !fst.isFile()) throw Object.assign(new Error('file changed'), { code: 'ENOTPLAIN' });
+    return { fd, size: Number(fst.size) };
+  } catch (e) { fs.closeSync(fd); throw e; }
+}
 
 function available() { return process.platform === 'win32' && fs.existsSync(SANDBOX_EXE); }
 
@@ -343,7 +361,9 @@ class Sandbox {
     if (this.state === 'ready') return Promise.resolve(true);
     if (this.bootPromise) return this.bootPromise;
     if (!available()) return Promise.resolve(false);
-    this.bootPromise = this.boot().finally(() => { this.bootPromise = null; });
+    this.bootPromise = this.boot()
+      .catch((e) => { this.state = 'failed'; this.status({ error: e.message }); return false; })
+      .finally(() => { this.bootPromise = null; });
     return this.bootPromise;
   }
 
@@ -356,18 +376,18 @@ class Sandbox {
     for (const n of fs.readdirSync(this.dir)) {
       if (n === 'jobs' || n.startsWith('jobs-')) { try { fs.rmSync(path.join(this.dir, n), { recursive: true, force: true }); } catch { /* still in use */ } }
     }
-    this.jobsDir = path.join(this.dir, `jobs-${Date.now()}`);
+    this.jobsDir = path.join(this.dir, `jobs-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`);
     fs.mkdirSync(path.join(paths.runtimes), { recursive: true });
-    fs.mkdirSync(this.jobsDir, { recursive: true });
+    fs.mkdirSync(this.jobsDir);
     fs.mkdirSync(this.cacheDir, { recursive: true });
-    fs.writeFileSync(path.join(this.jobsDir, 'agent.ps1'), AGENT);
+    writeNew(path.join(this.jobsDir, 'agent.ps1'), AGENT);
     // Files the agent uses to warm up the C# compiler right after boot.
     // Shared setup that every run.cmd calls, so run.cmd itself stays small enough to send inline.
-    fs.writeFileSync(path.join(this.jobsDir, 'env.cmd'), cmdHeader().join('\r\n'));
-    fs.writeFileSync(path.join(this.jobsDir, 'csrun.cmd'), ['@echo off', ...csLines('%~1', '%~2'), ':done', 'exit /b %errorlevel%'].join('\r\n'));
-    fs.writeFileSync(path.join(this.jobsDir, 'cswarm.cmd'), runHead().concat(csCall()).join('\r\n'));
-    fs.writeFileSync(path.join(this.jobsDir, 'cswarm.cs'), 'Console.WriteLine("warm");\r\n');
-    fs.writeFileSync(path.join(this.jobsDir, 'globalusings.cs'), GLOBAL_USINGS);
+    writeNew(path.join(this.jobsDir, 'env.cmd'), cmdHeader().join('\r\n'));
+    writeNew(path.join(this.jobsDir, 'csrun.cmd'), ['@echo off', ...csLines('%~1', '%~2'), ':done', 'exit /b %errorlevel%'].join('\r\n'));
+    writeNew(path.join(this.jobsDir, 'cswarm.cmd'), runHead().concat(csCall()).join('\r\n'));
+    writeNew(path.join(this.jobsDir, 'cswarm.cs'), 'Console.WriteLine("warm");\r\n');
+    writeNew(path.join(this.jobsDir, 'globalusings.cs'), GLOBAL_USINGS);
     const started = Date.now();
     const wsb = onPath('wsb');
     let ok = false;
@@ -490,50 +510,56 @@ class Sandbox {
       return;
     }
 
-    const id = `job${Date.now()}${++this.seq}`;
-    const dir = path.join(this.jobsDir, id);
-    fs.mkdirSync(dir, { recursive: true });
-    const ext = path.extname(sourceFile) || profile.extensions[0];
-    fs.copyFileSync(sourceFile, path.join(dir, 'script' + ext));
-    // run.cmd works from whatever folder the agent runs it in (%~dp0), usually C:\pjobs\<id>.
-    const here = '%~dp0';
-    const v = { runtime: `"${runtime}"`, file: `${here}script${ext}`, dir: `${here}.`, out: `${here}build.exe` };
-    const log = `${here}out.log`;
-    const lines = runHead();
-    if (profile.id === 'go') v.runtime = '"%GOEXE%"';
-    if (profile.id === 'rs') v.runtime = '"%RUSTC%"';
-    // C# compiles with csc directly (see csLines); other languages use their profile's run steps.
-    const extraFiles = [];
-    const flags = [];
-    let extraArgs = '';
-    if (runtime === 'powershell.exe') flags.push('@warm ps'); // run in an already-started PowerShell
-    if (profile.id === 'cs') {
-      fs.writeFileSync(path.join(dir, 'globalusings.cs'), GLOBAL_USINGS);
-      extraFiles.push('globalusings.cs');
-      lines.push(...csCall());
-    } else {
-      for (const step of profile.run) {
-        lines.push(`${fill(step, v)}${extraArgs} >> "${log}" 2>&1`);
-        lines.push('if errorlevel 1 goto done');
+    let id, dir;
+    try {
+      id = `job${Date.now()}${++this.seq}${crypto.randomBytes(4).toString('hex')}`;
+      dir = path.join(this.jobsDir, id);
+      fs.mkdirSync(dir); // no recursive: fails if the sandbox already made something by this name
+      const ext = path.extname(sourceFile) || profile.extensions[0];
+      writeNew(path.join(dir, 'script' + ext), fs.readFileSync(sourceFile));
+      // run.cmd works from whatever folder the agent runs it in (%~dp0), usually C:\pjobs\<id>.
+      const here = '%~dp0';
+      const v = { runtime: `"${runtime}"`, file: `${here}script${ext}`, dir: `${here}.`, out: `${here}build.exe` };
+      const log = `${here}out.log`;
+      const lines = runHead();
+      if (profile.id === 'go') v.runtime = '"%GOEXE%"';
+      if (profile.id === 'rs') v.runtime = '"%RUSTC%"';
+      // C# compiles with csc directly (see csLines); other languages use their profile's run steps.
+      const extraFiles = [];
+      const flags = [];
+      let extraArgs = '';
+      if (runtime === 'powershell.exe') flags.push('@warm ps'); // run in an already-started PowerShell
+      if (profile.id === 'cs') {
+        writeNew(path.join(dir, 'globalusings.cs'), GLOBAL_USINGS);
+        extraFiles.push('globalusings.cs');
+        lines.push(...csCall());
+      } else {
+        for (const step of profile.run) {
+          lines.push(`${fill(step, v)}${extraArgs} >> "${log}" 2>&1`);
+          lines.push('if errorlevel 1 goto done');
+        }
       }
+      // Exit code goes next to the log; the agent forwards it with the exact byte count.
+      lines.push(':done', `> "${here}rc.txt" echo %errorlevel%`);
+      const cmdText = Buffer.from(lines.join('\r\n'), 'utf8');
+      writeNew(path.join(dir, 'run.cmd'), cmdText);
+      const scriptBytes = fs.statSync(path.join(dir, 'script' + ext)).size;
+      // The agent picks this up; the sizes let it wait until every file has fully synced.
+      writeNew(path.join(this.jobsDir, id + '.job'), `script${ext} ${scriptBytes}\r\nrun.cmd ${cmdText.length}\r\n` +
+        extraFiles.map((n) => `${n} ${fs.statSync(path.join(dir, n)).size}\r\n`).join('') + flags.map((f) => f + '\r\n').join(''));
+      // Small jobs travel inside the wsb exec command itself (cmd's line limit is 8191 chars), so the
+      // sandbox doesn't wait for the shared folder to sync. Bigger ones fall back to the share.
+      const b64 = (f) => fs.readFileSync(path.join(dir, f)).toString('base64');
+      const pkgLines = [`script${ext} ${b64('script' + ext)}`, `run.cmd ${cmdText.toString('base64')}`,
+        ...extraFiles.map((n) => `${n} ${b64(n)}`), ...flags];
+      const inbox = 'C:\\pinbox\\';
+      const pkgCmd = `cmd.exe /c (${pkgLines.map((l) => 'echo ' + l).join('& ')})> ${inbox}${id}.tmp && move /y ${inbox}${id}.tmp ${inbox}${id}.pkg >nul`;
+      if (pkgCmd.length < 7800) this.exec(pkgCmd); else this.signal(id + '.go');
+    } catch (e) {
+      this.out('err', `Couldn't hand the script to the sandbox: ${e.message}\n`, tabId);
+      this.send('run:state', { tabId, running: false });
+      return;
     }
-    // Exit code goes next to the log; the agent forwards it with the exact byte count.
-    lines.push(':done', `> "${here}rc.txt" echo %errorlevel%`);
-    const cmdText = Buffer.from(lines.join('\r\n'), 'utf8');
-    fs.writeFileSync(path.join(dir, 'run.cmd'), cmdText);
-    const scriptBytes = fs.statSync(path.join(dir, 'script' + ext)).size;
-    // The agent picks this up; the sizes let it wait until every file has fully synced.
-    fs.writeFileSync(path.join(this.jobsDir, id + '.job'), `script${ext} ${scriptBytes}\r\nrun.cmd ${cmdText.length}\r\n` +
-      extraFiles.map((n) => `${n} ${fs.statSync(path.join(dir, n)).size}\r\n`).join('') + flags.map((f) => f + '\r\n').join(''));
-    // Small jobs travel inside the wsb exec command itself (cmd's line limit is 8191 chars), so the
-    // sandbox doesn't wait for the shared folder to sync. Bigger ones fall back to the share.
-    const b64 = (f) => fs.readFileSync(path.join(dir, f)).toString('base64');
-    const pkgLines = [`script${ext} ${b64('script' + ext)}`, `run.cmd ${cmdText.toString('base64')}`,
-      ...extraFiles.map((n) => `${n} ${b64(n)}`), ...flags];
-    const inbox = 'C:\\pinbox\\';
-    const pkgCmd = `cmd.exe /c (${pkgLines.map((l) => 'echo ' + l).join('& ')})> ${inbox}${id}.tmp && move /y ${inbox}${id}.tmp ${inbox}${id}.pkg >nul`;
-    if (pkgCmd.length < 7800) this.exec(pkgCmd); else this.signal(id + '.go');
-
     this.out('sys', `▶ ${label || path.basename(sourceFile)} · Learning sandbox\n`, tabId);
     const r = { id, dir, offset: 0, started };
     r.timer = setInterval(() => this.poll(tabId), 150);
@@ -545,26 +571,24 @@ class Sandbox {
   // is refused (it could point at another file on this PC), and output is capped (L8).
   readLog(tabId, r) {
     const logFile = path.join(r.dir, 'out.log');
-    let st;
-    try { st = fs.lstatSync(logFile); } catch { return true; } // not created yet
-    if (st.isSymbolicLink() || !st.isFile()) {
+    let h;
+    try { h = readPlain(logFile); } catch (e) {
+      if (e.code !== 'ENOTPLAIN') return true; // not created yet, or still syncing
       this.out('err', 'Stopped: the sandbox output file is not a plain file.\n', tabId);
       this.stop(tabId, true);
       return false;
     }
-    if (st.size <= r.offset) return true;
+    const size = h.size;
     try {
-      const want = Math.min(st.size, MAX_LOG_BYTES) - r.offset;
+      const want = Math.min(size, MAX_LOG_BYTES) - r.offset;
       if (want > 0) {
-        const fd = fs.openSync(logFile, 'r');
         const buf = Buffer.alloc(want);
-        fs.readSync(fd, buf, 0, want, r.offset);
-        fs.closeSync(fd);
-        r.offset += want;
-        this.out('out', buf.toString('utf8'), tabId);
+        const got = fs.readSync(h.fd, buf, 0, want, r.offset);
+        r.offset += got;
+        this.out('out', buf.subarray(0, got).toString('utf8'), tabId);
       }
-    } catch { return true; }
-    if (st.size >= MAX_LOG_BYTES) {
+    } catch { return true; } finally { fs.closeSync(h.fd); }
+    if (size >= MAX_LOG_BYTES) {
       this.out('err', `Stopped: the script printed more than ${MAX_LOG_BYTES / 1048576} MB.\n`, tabId);
       this.stop(tabId, true);
       return false;
@@ -607,7 +631,11 @@ class Sandbox {
     // The sandbox syncs files back to this PC lazily: the exit marker can arrive before the
     // output. The marker holds "<exit code> <log bytes>", so wait until all bytes are here.
     let raw = '';
-    try { raw = fs.readFileSync(exitFile, 'utf8').trim(); } catch { /* still syncing */ }
+    try {
+      const h = readPlain(exitFile);
+      const buf = Buffer.alloc(64);
+      try { raw = buf.subarray(0, fs.readSync(h.fd, buf, 0, 64, 0)).toString('utf8').trim(); } finally { fs.closeSync(h.fd); }
+    } catch { /* still syncing, or not a plain file (then it never parses and times out as code 1) */ }
     const [codeS, sizeS] = raw.split(/\s+/);
     const code = parseInt(codeS, 10), want = parseInt(sizeS, 10) || 0;
     const waited = Date.now() - r.doneAt;
@@ -642,7 +670,7 @@ class Sandbox {
       }
       const r = this.runs.get(id);
       if (!r) continue;
-      try { fs.writeFileSync(path.join(this.jobsDir, r.id + '.kill'), ''); } catch { /* ignore */ }
+      try { writeNew(path.join(this.jobsDir, r.id + '.kill'), ''); } catch { /* ignore */ }
       this.signal(r.id + '.kill');
       this.finish(id, null, true);
       if (!quiet) this.out('sys', '■ force-stopped\n', id);
@@ -674,4 +702,4 @@ class Sandbox {
   async reset() { this.shutdown(); await new Promise((r) => setTimeout(r, 1500)); return this.ensure(); }
 }
 
-module.exports = { Sandbox, available, SANDBOX_EXE };
+module.exports = { Sandbox, available, SANDBOX_EXE, writeNew, readPlain };
