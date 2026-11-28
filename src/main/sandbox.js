@@ -287,8 +287,8 @@ function cmdHeader() {
 function runHead() { return ['@echo off', 'call C:\\pwarm\\env.cmd', 'cd /d "%~dp0"']; }
 function csCall() { return ['call C:\\pwarm\\csrun.cmd "%~dp0" "%~dp0out.log"']; }
 
-// Kill a Windows Sandbox process tree we started, after checking the PID still belongs to
-// Windows Sandbox (a recorded PID may have been reused by another program since).
+// kill a sandbox VM we started, but only if that PID is still Windows Sandbox.
+// Windows recycles PIDs, and taskkill /T on somebody's Chrome would be a bad day.
 function killSandboxPid(pid) {
   if (!pid || process.platform !== 'win32') return;
   try {

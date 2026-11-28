@@ -1,6 +1,5 @@
-// npm run dist: build the Windows installer with electron-builder, then make sure a failed or
-// partial build never leaves a POLY-ISE-Setup-*.exe that looks shippable (M19). On Linux the
-// NSIS step needs Wine; without it electron-builder can leave a small stub with the real name.
+// npm run dist: electron-builder, then delete the Setup exe if the build failed. Without Wine on
+// Linux it leaves a 369 KB "installer" with the real name, which is a fun thing to ship by accident.
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');

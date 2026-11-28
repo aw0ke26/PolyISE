@@ -1,7 +1,4 @@
-// npm test: fast checks that need no Windows, no network and no Electron.
-//  - every languages/*.json, library/*.json and catalog/catalog.json parses and has the basics
-//  - every project .js file parses (node --check)
-//  - unit checks for the safety rules (paths, ids, hashes, remote catalog merge, package specs)
+// npm test: JSON files, JS syntax and the safety rules. No Windows, network or Electron needed.
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');

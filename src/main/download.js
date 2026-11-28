@@ -1,11 +1,11 @@
-// Download a file with progress, then verify its hash before anything unpacks or runs it.
+// Downloads with progress + hash checks, and archive unpacking that stays inside its folder.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 
 const STALL_MS = 60000;            // abort if no bytes arrive for a minute
-const MAX_BYTES = 2 * 1024 ** 3;   // nothing in the catalog is close to 2 GB
+const MAX_BYTES = 2 * 1024 ** 3;   // nothing in the catalog is close. if a language server ever is, we have bigger problems
 
 const isHttps = (u) => /^https:\/\//i.test(String(u || ''));
 
@@ -85,9 +85,8 @@ function checkTree(dest) {
   walk(root);
 }
 
-// Unpacks .zip and .tar.gz with Windows' tar.exe (bsdtar, which blocks ..\ paths). If tar fails
-// on a .zip, the half-written folder is removed and .NET's ZipFile (which also rejects paths
-// outside the target) is tried once. `exclude` skips matching paths (tar only).
+// tar.exe (bsdtar) handles .zip and .tar.gz and blocks ..\ paths. If it chokes on a zip, wipe the
+// half-written folder and let .NET's ZipFile have one go. `exclude` only works with tar.
 async function expandZip(zip, dest, exclude = []) {
   fs.mkdirSync(dest, { recursive: true });
   const tar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');

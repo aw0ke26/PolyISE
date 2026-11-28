@@ -1,8 +1,7 @@
-// Small checks shared by the main process. Anything the renderer sends is treated as untrusted.
+// Input checks for the main process. Anything the renderer sends is guilty until proven innocent.
 const path = require('path');
 
-// True if `file` is inside `dir` (not equal to it, not a sibling like "<dir>-x").
-// path.relative is case-insensitive on Windows, so C:\Data and c:\data match.
+// inside `dir`, not `dir` itself, and not a sibling like "<dir>-x" (which startsWith happily accepts)
 function isInside(dir, file) {
   if (!dir || !file) return false;
   const rel = path.relative(path.resolve(dir), path.resolve(file));

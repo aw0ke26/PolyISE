@@ -22,8 +22,8 @@ const GET_PIP = {
   sha256: '356e0d0de21cdc348c3394084d90939b85e4246c4d14c76aee6ca4f46646ea98'
 };
 
-// Replace `dir` with the finished `stage` folder. Antivirus often holds fresh files for a
-// moment, so retry the rename, and fall back to copying.
+// swap the finished stage folder into place. Defender likes to hug freshly unpacked files for a
+// second, so retry the rename a few times, then just copy.
 function swapInto(stage, dir) {
   const rm = (p) => fs.rmSync(p, { recursive: true, force: true, maxRetries: 20, retryDelay: 300 });
   const old = dir + '.old';
