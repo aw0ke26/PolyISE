@@ -29,6 +29,7 @@
     Sounds.enabled = settings.sounds !== false;
     Sounds.typing = settings.typingSounds !== false;
     Sounds.setVolume((settings.volume ?? 80) / 100);
+    Sounds.setTheme(settings.skin || 'chrome');
     Sounds.typingVolume = (settings.typingVolume ?? 60) / 100;
     if (editorReady) { applyEditorPrefs(); monaco.editor.setTheme(themeFor(settings.skin)); }
   }
